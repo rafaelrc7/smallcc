@@ -5,22 +5,18 @@
 
 module Tacky.AST where
 
-import           Control.Monad                          (forM_, void)
-import           Control.Monad.State                    (StateT, evalStateT,
-                                                         gets, modify)
-import           Control.Monad.Writer                   (MonadWriter (tell),
-                                                         Writer, runWriter)
-import           Data.Functor                           (($>))
-import qualified Data.Map                               as M
-import           Data.Maybe                             (fromMaybe, mapMaybe)
-import           Data.Text                              (Text)
-import qualified Data.Text                              as T
-import           Numeric.Natural                        (Natural)
-import           Parser.AST                             (Constant (..),
-                                                         Identifier)
-import qualified Parser.AST                             as P
-import           SemanticAnalyzer.SemanticAnalyzerMonad (SwitchLabel (..),
-                                                         TypeCheckingPhase)
+import           Control.Monad          (forM_, void)
+import           Control.Monad.State    (StateT, evalStateT, gets, modify)
+import           Control.Monad.Writer   (MonadWriter (tell), Writer, runWriter)
+import           Data.Functor           (($>))
+import qualified Data.Map               as M
+import           Data.Maybe             (fromMaybe, mapMaybe)
+import           Data.Text              (Text)
+import qualified Data.Text              as T
+import           Numeric.Natural        (Natural)
+import           Parser.AST             (Constant (..), Identifier)
+import qualified Parser.AST             as P
+import           SemanticAnalyzer.Phase (SwitchLabel (..), TypeCheckingPhase)
 
 newtype Program = Program [FunctionDefinition]
   deriving (Show)

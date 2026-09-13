@@ -13,7 +13,7 @@ type Column = Int64
 
 type BufferName = Text
 
-data Location = Location Line Column (Maybe Text)
+data Location = Location Line Column (Maybe BufferName)
   deriving (Show, Eq)
 
 instance Ord Location where

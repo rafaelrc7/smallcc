@@ -1,4 +1,5 @@
 {-# LANGUAGE ConstraintKinds      #-}
+{-# LANGUAGE DataKinds            #-}
 {-# LANGUAGE FlexibleContexts     #-}
 {-# LANGUAGE InstanceSigs         #-}
 {-# LANGUAGE OverloadedStrings    #-}
@@ -22,9 +23,7 @@ type Identifier = Text
 newtype Program p = Program [FunctionDeclaration p]
 
 deriving instance (Forall Show p) => Show (Program p)
-
 deriving instance (Forall Eq p) => Eq (Program p)
-
 deriving instance (Forall Ord p) => Ord (Program p)
 
 data Declaration p
@@ -32,45 +31,35 @@ data Declaration p
   | VarDecl (VarDeclaration p)
 
 deriving instance (Forall Show p) => Show (Declaration p)
-
 deriving instance (Forall Eq p) => Eq (Declaration p)
-
 deriving instance (Forall Ord p) => Ord (Declaration p)
 
 data FunctionDeclaration p = FunctionDeclaration (XFunDecl p) Identifier [Identifier] (Maybe (Block p))
 
 deriving instance (Forall Show p) => Show (FunctionDeclaration p)
-
 deriving instance (Forall Eq p) => Eq (FunctionDeclaration p)
-
 deriving instance (Forall Ord p) => Ord (FunctionDeclaration p)
 
 data VarDeclaration p = VarDeclaration (XVarDecl p) Identifier (Maybe (Exp p))
 
 deriving instance (Forall Show p) => Show (VarDeclaration p)
-
 deriving instance (Forall Eq p) => Eq (VarDeclaration p)
-
 deriving instance (Forall Ord p) => Ord (VarDeclaration p)
 
 data BlockItem p
   = BlockDeclaration (Declaration p)
   | BlockStatement (Statement p)
-
 -- \| BlockLabel Label -- C23
 -- \| BlockStatement UnlabeledStatement -- C23
+
 deriving instance (Forall Show p) => Show (BlockItem p)
-
 deriving instance (Forall Eq p) => Eq (BlockItem p)
-
 deriving instance (Forall Ord p) => Ord (BlockItem p)
 
 newtype Block p = Block [BlockItem p]
 
 deriving instance (Forall Show p) => Show (Block p)
-
 deriving instance (Forall Eq p) => Eq (Block p)
-
 deriving instance (Forall Ord p) => Ord (Block p)
 
 data Statement p
@@ -78,9 +67,7 @@ data Statement p
   | UnlabeledStatement (UnlabeledStatement p)
 
 deriving instance (Forall Show p) => Show (Statement p)
-
 deriving instance (Forall Eq p) => Eq (Statement p)
-
 deriving instance (Forall Ord p) => Ord (Statement p)
 
 data UnlabeledStatement p
@@ -98,9 +85,7 @@ data UnlabeledStatement p
   | Null (XNull p)
 
 deriving instance (Forall Show p) => Show (UnlabeledStatement p)
-
 deriving instance (Forall Eq p) => Eq (UnlabeledStatement p)
-
 deriving instance (Forall Ord p) => Ord (UnlabeledStatement p)
 
 data Label p
@@ -109,9 +94,7 @@ data Label p
   | Default (XDefault p)
 
 deriving instance (Forall Show p) => Show (Label p)
-
 deriving instance (Forall Eq p) => Eq (Label p)
-
 deriving instance (Forall Ord p) => Ord (Label p)
 
 data ForInit p
@@ -119,9 +102,7 @@ data ForInit p
   | InitExp (Maybe (Exp p))
 
 deriving instance (Forall Show p) => Show (ForInit p)
-
 deriving instance (Forall Eq p) => Eq (ForInit p)
-
 deriving instance (Forall Ord p) => Ord (ForInit p)
 
 data Exp p
@@ -134,9 +115,7 @@ data Exp p
   | FunctionCall (XFunctionCall p) Identifier [Exp p]
 
 deriving instance (Forall Show p) => Show (Exp p)
-
 deriving instance (Forall Eq p) => Eq (Exp p)
-
 deriving instance (Forall Ord p) => Ord (Exp p)
 
 newtype Constant = CInt Int
@@ -218,59 +197,69 @@ precedence Multiply       = Precedence LeftAssociative 50
 precedence Divide         = Precedence LeftAssociative 50
 precedence Remainder      = Precedence LeftAssociative 50
 
--- AST Decorators --
+-- AST extensions -------------------------------------------------------------
+--
+-- Every constructor keeps its own extension point, as prescribed by Trees
+-- That Grow. A phase supplies all of its extensions through the single open
+-- family 'X'. This lets a phase describe itself as a delta from the preceding
+-- phase instead of requiring one open-family instance declaration per field.
+
+data ExtensionPoint
+  = AtExpression
+  | AtCompound
+  | AtIf
+  | AtSwitch
+  | AtWhile
+  | AtDoWhile
+  | AtFor
+  | AtGoto
+  | AtContinue
+  | AtBreak
+  | AtReturn
+  | AtNull
+  | AtLabel
+  | AtDefault
+  | AtCase
+  | AtCaseValue
+  | AtConstant
+  | AtVar
+  | AtUnary
+  | AtBinary
+  | AtAssignment
+  | AtConditional
+  | AtFunDecl
+  | AtVarDecl
+  | AtFunctionCall
+
+type family X (p :: Type) (point :: ExtensionPoint) :: Type
 
 type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p))
 
-type family XExpression p
-
-type family XCompound p
-
-type family XIf p
-
-type family XSwitch p
-
-type family XWhile p
-
-type family XDoWhile p
-
-type family XFor p
-
-type family XGoto p
-
-type family XContinue p
-
-type family XBreak p
-
-type family XReturn p
-
-type family XNull p
-
-type family XLabel p
-
-type family XCase p
-
-type family XCaseV p
-
-type family XDefault p
-
-type family XConstant p
-
-type family XVar p
-
-type family XUnary p
-
-type family XBinary p
-
-type family XAssignment p
-
-type family XConditional p
-
-type family XVarDecl p
-
-type family XFunDecl p
-
-type family XFunctionCall p
+type XExpression p = X p 'AtExpression
+type XCompound p = X p 'AtCompound
+type XIf p = X p 'AtIf
+type XSwitch p = X p 'AtSwitch
+type XWhile p = X p 'AtWhile
+type XDoWhile p = X p 'AtDoWhile
+type XFor p = X p 'AtFor
+type XGoto p = X p 'AtGoto
+type XContinue p = X p 'AtContinue
+type XBreak p = X p 'AtBreak
+type XReturn p = X p 'AtReturn
+type XNull p = X p 'AtNull
+type XLabel p = X p 'AtLabel
+type XCase p = X p 'AtCase
+type XCaseV p = X p 'AtCaseValue
+type XDefault p = X p 'AtDefault
+type XConstant p = X p 'AtConstant
+type XVar p = X p 'AtVar
+type XUnary p = X p 'AtUnary
+type XBinary p = X p 'AtBinary
+type XAssignment p = X p 'AtAssignment
+type XConditional p = X p 'AtConditional
+type XVarDecl p = X p 'AtVarDecl
+type XFunDecl p = X p 'AtFunDecl
+type XFunctionCall p = X p 'AtFunctionCall
 
 -- PrettyPrinter Instance --
 

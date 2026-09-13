@@ -2,7 +2,6 @@
 {-# LANGUAGE InstanceSigs      #-}
 {-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE TypeFamilies      #-}
 
 module Parser.ParserMonad where
 
@@ -28,70 +27,11 @@ import           Parser.AST           (AssignmentOperator (..),
                                        UnaryOperator (Complement, Negate, Not, UnaryAssignmentOperator),
                                        UnlabeledStatement (..),
                                        VarDeclaration (VarDeclaration),
-                                       XAssignment, XBinary, XBreak, XCase,
-                                       XCaseV, XCompound, XConditional,
-                                       XConstant, XContinue, XDefault, XDoWhile,
-                                       XExpression, XFor, XFunDecl,
-                                       XFunctionCall, XGoto, XIf, XLabel, XNull,
-                                       XReturn, XSwitch, XUnary, XVar, XVarDecl,
-                                       XWhile, precedence)
+                                       precedence)
 import           Parser.Error         (ParserError, expectedEOF, unexpectedEOF,
                                        unexpectedToken)
+import           Parser.Phase         (ParserPhase)
 import           Pretty               (PrettyPrinter (pretty))
-
--- ParserPhase specific decorators --
-
-data ParserPhase
-
-type instance XExpression ParserPhase = ()
-
-type instance XCompound ParserPhase = ()
-
-type instance XIf ParserPhase = ()
-
-type instance XSwitch ParserPhase = ()
-
-type instance XWhile ParserPhase = ()
-
-type instance XDoWhile ParserPhase = ()
-
-type instance XFor ParserPhase = ()
-
-type instance XGoto ParserPhase = ()
-
-type instance XContinue ParserPhase = ()
-
-type instance XBreak ParserPhase = ()
-
-type instance XReturn ParserPhase = ()
-
-type instance XNull ParserPhase = ()
-
-type instance XLabel ParserPhase = ()
-
-type instance XCase ParserPhase = ()
-
-type instance XCaseV ParserPhase = Exp ParserPhase
-
-type instance XDefault ParserPhase = ()
-
-type instance XConstant ParserPhase = ()
-
-type instance XVar ParserPhase = ()
-
-type instance XUnary ParserPhase = ()
-
-type instance XBinary ParserPhase = ()
-
-type instance XAssignment ParserPhase = ()
-
-type instance XConditional ParserPhase = ()
-
-type instance XFunDecl ParserPhase = ()
-
-type instance XVarDecl ParserPhase = ()
-
-type instance XFunctionCall ParserPhase = ()
 
 -- ParserMonad --
 

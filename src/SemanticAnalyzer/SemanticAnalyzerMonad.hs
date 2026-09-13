@@ -1,8 +1,6 @@
-{-# LANGUAGE DataKinds         #-}
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE InstanceSigs      #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE TypeFamilies      #-}
 
 module SemanticAnalyzer.SemanticAnalyzerMonad where
 
@@ -27,234 +25,14 @@ import           Parser.AST             (BinaryOperator (..), Block (..),
                                          Identifier, Label (..), Program (..),
                                          Statement (..), UnaryOperator (..),
                                          UnlabeledStatement (..),
-                                         VarDeclaration (VarDeclaration),
-                                         XAssignment, XBinary, XBreak, XCase,
-                                         XCaseV, XCompound, XConditional,
-                                         XConstant, XContinue, XDefault,
-                                         XDoWhile, XExpression, XFor, XFunDecl,
-                                         XFunctionCall, XGoto, XIf, XLabel,
-                                         XNull, XReturn, XSwitch, XUnary, XVar,
-                                         XVarDecl, XWhile)
-import           Parser.ParserMonad     (ParserPhase)
+                                         VarDeclaration (VarDeclaration))
+import           Parser.AST.Traversal   (rephaseUnitExpression)
+import           Parser.Phase           (ParserPhase)
 import           SemanticAnalyzer.Error (SemanticError (..))
-
-data IdentifierResolutionPhase
-
-data LabelResolvingPhase
-
-data SwitchResolvingPhase
-
-data TypeCheckingPhase
-
-type instance XExpression IdentifierResolutionPhase = ()
-
-type instance XCompound IdentifierResolutionPhase = ()
-
-type instance XIf IdentifierResolutionPhase = ()
-
-type instance XSwitch IdentifierResolutionPhase = ()
-
-type instance XWhile IdentifierResolutionPhase = ()
-
-type instance XDoWhile IdentifierResolutionPhase = ()
-
-type instance XFor IdentifierResolutionPhase = ()
-
-type instance XGoto IdentifierResolutionPhase = ()
-
-type instance XContinue IdentifierResolutionPhase = ()
-
-type instance XBreak IdentifierResolutionPhase = ()
-
-type instance XReturn IdentifierResolutionPhase = ()
-
-type instance XNull IdentifierResolutionPhase = ()
-
-type instance XLabel IdentifierResolutionPhase = ()
-
-type instance XDefault IdentifierResolutionPhase = ()
-
-type instance XCase IdentifierResolutionPhase = ()
-
-type instance XCaseV IdentifierResolutionPhase = Exp IdentifierResolutionPhase
-
-type instance XConstant IdentifierResolutionPhase = ()
-
-type instance XVar IdentifierResolutionPhase = ()
-
-type instance XUnary IdentifierResolutionPhase = ()
-
-type instance XBinary IdentifierResolutionPhase = ()
-
-type instance XAssignment IdentifierResolutionPhase = ()
-
-type instance XConditional IdentifierResolutionPhase = ()
-
-type instance XFunDecl IdentifierResolutionPhase = ()
-
-type instance XVarDecl IdentifierResolutionPhase = ()
-
-type instance XFunctionCall IdentifierResolutionPhase = ()
-
-type instance XExpression LabelResolvingPhase = ()
-
-type instance XCompound LabelResolvingPhase = ()
-
-type instance XIf LabelResolvingPhase = ()
-
-type instance XSwitch LabelResolvingPhase = Identifier
-
-type instance XWhile LabelResolvingPhase = Identifier
-
-type instance XDoWhile LabelResolvingPhase = Identifier
-
-type instance XFor LabelResolvingPhase = Identifier
-
-type instance XGoto LabelResolvingPhase = ()
-
-type instance XContinue LabelResolvingPhase = Identifier
-
-type instance XBreak LabelResolvingPhase = Identifier
-
-type instance XReturn LabelResolvingPhase = ()
-
-type instance XNull LabelResolvingPhase = ()
-
-type instance XLabel LabelResolvingPhase = ()
-
-type instance XDefault LabelResolvingPhase = Identifier
-
-type instance XCase LabelResolvingPhase = Identifier
-
-type instance XCaseV LabelResolvingPhase = Exp LabelResolvingPhase
-
-type instance XConstant LabelResolvingPhase = ()
-
-type instance XVar LabelResolvingPhase = ()
-
-type instance XUnary LabelResolvingPhase = ()
-
-type instance XBinary LabelResolvingPhase = ()
-
-type instance XAssignment LabelResolvingPhase = ()
-
-type instance XConditional LabelResolvingPhase = ()
-
-type instance XFunDecl LabelResolvingPhase = ()
-
-type instance XVarDecl LabelResolvingPhase = ()
-
-type instance XFunctionCall LabelResolvingPhase = ()
-
-data SwitchLabel
-  = SCase Constant
-  | SDefault
-  deriving (Show, Eq, Ord)
-
-type instance XExpression SwitchResolvingPhase = ()
-
-type instance XCompound SwitchResolvingPhase = ()
-
-type instance XIf SwitchResolvingPhase = ()
-
-type instance XSwitch SwitchResolvingPhase = (Identifier, Map SwitchLabel Identifier)
-
-type instance XWhile SwitchResolvingPhase = Identifier
-
-type instance XDoWhile SwitchResolvingPhase = Identifier
-
-type instance XFor SwitchResolvingPhase = Identifier
-
-type instance XGoto SwitchResolvingPhase = ()
-
-type instance XContinue SwitchResolvingPhase = Identifier
-
-type instance XBreak SwitchResolvingPhase = Identifier
-
-type instance XReturn SwitchResolvingPhase = ()
-
-type instance XNull SwitchResolvingPhase = ()
-
-type instance XLabel SwitchResolvingPhase = ()
-
-type instance XDefault SwitchResolvingPhase = Identifier
-
-type instance XCase SwitchResolvingPhase = Identifier
-
-type instance XCaseV SwitchResolvingPhase = Constant
-
-type instance XConstant SwitchResolvingPhase = ()
-
-type instance XVar SwitchResolvingPhase = ()
-
-type instance XUnary SwitchResolvingPhase = ()
-
-type instance XBinary SwitchResolvingPhase = ()
-
-type instance XAssignment SwitchResolvingPhase = ()
-
-type instance XConditional SwitchResolvingPhase = ()
-
-type instance XFunDecl SwitchResolvingPhase = ()
-
-type instance XVarDecl SwitchResolvingPhase = ()
-
-type instance XFunctionCall SwitchResolvingPhase = ()
-
-data Typ
-  = Int
-  | Fun [Typ] Typ
-  deriving (Show, Eq, Ord)
-
-type instance XExpression TypeCheckingPhase = Typ
-
-type instance XCompound TypeCheckingPhase = ()
-
-type instance XIf TypeCheckingPhase = ()
-
-type instance XSwitch TypeCheckingPhase = (Identifier, Map SwitchLabel Identifier)
-
-type instance XWhile TypeCheckingPhase = Identifier
-
-type instance XDoWhile TypeCheckingPhase = Identifier
-
-type instance XFor TypeCheckingPhase = Identifier
-
-type instance XGoto TypeCheckingPhase = ()
-
-type instance XContinue TypeCheckingPhase = Identifier
-
-type instance XBreak TypeCheckingPhase = Identifier
-
-type instance XReturn TypeCheckingPhase = ()
-
-type instance XNull TypeCheckingPhase = ()
-
-type instance XLabel TypeCheckingPhase = ()
-
-type instance XDefault TypeCheckingPhase = Identifier
-
-type instance XCase TypeCheckingPhase = Identifier
-
-type instance XCaseV TypeCheckingPhase = Constant
-
-type instance XConstant TypeCheckingPhase = Typ
-
-type instance XVar TypeCheckingPhase = Typ
-
-type instance XUnary TypeCheckingPhase = Typ
-
-type instance XBinary TypeCheckingPhase = Typ
-
-type instance XAssignment TypeCheckingPhase = Typ
-
-type instance XConditional TypeCheckingPhase = Typ
-
-type instance XFunctionCall TypeCheckingPhase = Typ
-
-type instance XFunDecl TypeCheckingPhase = Typ
-
-type instance XVarDecl TypeCheckingPhase = Typ
+import           SemanticAnalyzer.Phase (IdentifierResolutionPhase,
+                                         LabelResolvingPhase, SwitchLabel (..),
+                                         SwitchResolvingPhase, Typ (..),
+                                         TypeCheckingPhase)
 
 data EnclosingLabel
   = LLoop Identifier
@@ -369,6 +147,14 @@ withNewVarScope action =
       (\env -> env {envCurrentScope = M.empty, envEnclosingScopes = currentScopeVarEnv : upperScopesVarEnvs})
       (\env -> env {envCurrentScope = currentScopeVarEnv, envEnclosingScopes = upperScopesVarEnvs})
       action
+
+withFunctionName :: Identifier -> SemanticAnalyzerMonad a -> SemanticAnalyzerMonad a
+withFunctionName functionName action = do
+  previousFunctionName <- gets envFunctionName
+  localState
+    (\env -> env {envFunctionName = Just functionName})
+    (\env -> env {envFunctionName = previousFunctionName})
+    action
 
 withEnclosingLabel :: EnclosingLabel -> SemanticAnalyzerMonad a -> SemanticAnalyzerMonad a
 withEnclosingLabel label action =
@@ -592,8 +378,7 @@ instance LabelResolver Program where
 
 instance LabelResolver Declaration where
   resolveLabelDeclaration :: Declaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (Declaration IdentifierResolutionPhase)
-  resolveLabelDeclaration (FunDecl decl) = FunDecl <$> resolveLabelDeclaration decl
-  resolveLabelDeclaration (VarDecl decl) = VarDecl <$> resolveLabelDeclaration decl
+  resolveLabelDeclaration = pure
 
   resolveLabelReference :: Declaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (Declaration LabelResolvingPhase)
   resolveLabelReference (FunDecl decl) = FunDecl <$> resolveLabelReference decl
@@ -601,10 +386,17 @@ instance LabelResolver Declaration where
 
 instance LabelResolver FunctionDeclaration where
   resolveLabelDeclaration :: FunctionDeclaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (FunctionDeclaration IdentifierResolutionPhase)
-  resolveLabelDeclaration (FunctionDeclaration _ name params body) = modify (\env -> env {envFunctionName = Just name}) >> FunctionDeclaration () name params <$> (resolveLabelDeclaration <$?> body)
+  resolveLabelDeclaration declaration@(FunctionDeclaration _ _ _ Nothing) = pure declaration
+  resolveLabelDeclaration (FunctionDeclaration _ name params (Just body)) =
+    withFunctionName name $
+      FunctionDeclaration () name params . Just <$> resolveLabelDeclaration body
 
   resolveLabelReference :: FunctionDeclaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (FunctionDeclaration LabelResolvingPhase)
-  resolveLabelReference (FunctionDeclaration _ name params body) = modify (\env -> env {envFunctionName = Just name}) >> FunctionDeclaration () name params <$> resolveLabelReference <$?> body
+  resolveLabelReference (FunctionDeclaration _ name params Nothing) =
+    pure $ FunctionDeclaration () name params Nothing
+  resolveLabelReference (FunctionDeclaration _ name params (Just body)) =
+    withFunctionName name $
+      FunctionDeclaration () name params . Just <$> resolveLabelReference body
 
 instance LabelResolver Block where
   resolveLabelDeclaration :: Block IdentifierResolutionPhase -> SemanticAnalyzerMonad (Block IdentifierResolutionPhase)
@@ -616,7 +408,7 @@ instance LabelResolver Block where
 instance LabelResolver BlockItem where
   resolveLabelDeclaration :: BlockItem IdentifierResolutionPhase -> SemanticAnalyzerMonad (BlockItem IdentifierResolutionPhase)
   resolveLabelDeclaration (BlockStatement stmt) = BlockStatement <$> resolveLabelDeclaration stmt
-  resolveLabelDeclaration (BlockDeclaration decl) = BlockDeclaration <$> resolveLabelDeclaration decl
+  resolveLabelDeclaration declaration@(BlockDeclaration _) = pure declaration
 
   resolveLabelReference :: BlockItem IdentifierResolutionPhase -> SemanticAnalyzerMonad (BlockItem LabelResolvingPhase)
   resolveLabelReference (BlockStatement stmt) = BlockStatement <$> resolveLabelReference stmt
@@ -624,7 +416,7 @@ instance LabelResolver BlockItem where
 
 instance LabelResolver VarDeclaration where
   resolveLabelDeclaration :: VarDeclaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (VarDeclaration IdentifierResolutionPhase)
-  resolveLabelDeclaration (VarDeclaration () var initialisation) = VarDeclaration () var <$> (resolveLabelDeclaration <$?> initialisation)
+  resolveLabelDeclaration = pure
 
   resolveLabelReference :: VarDeclaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (VarDeclaration LabelResolvingPhase)
   resolveLabelReference (VarDeclaration () var initialisation) = VarDeclaration () var <$> (resolveLabelReference <$?> initialisation)
@@ -640,18 +432,18 @@ instance LabelResolver Statement where
 
 instance LabelResolver UnlabeledStatement where
   resolveLabelDeclaration :: UnlabeledStatement IdentifierResolutionPhase -> SemanticAnalyzerMonad (UnlabeledStatement IdentifierResolutionPhase)
-  resolveLabelDeclaration (Expression () expr) = Expression () <$> resolveLabelDeclaration expr
+  resolveLabelDeclaration statement@(Expression _ _) = pure statement
   resolveLabelDeclaration (Compound () block) = Compound () <$> resolveLabelDeclaration block
-  resolveLabelDeclaration (If () cond conseq altern) = If () <$> resolveLabelDeclaration cond <*> resolveLabelDeclaration conseq <*> (resolveLabelDeclaration <$?> altern)
-  resolveLabelDeclaration (Switch () expr body) = Switch () <$> resolveLabelDeclaration expr <*> resolveLabelDeclaration body
-  resolveLabelDeclaration (While () cond body) = While () <$> resolveLabelDeclaration cond <*> resolveLabelDeclaration body
-  resolveLabelDeclaration (DoWhile () body cond) = DoWhile () <$> resolveLabelDeclaration body <*> resolveLabelDeclaration cond
-  resolveLabelDeclaration (For () ini cond post body) = For () <$> resolveLabelDeclaration ini <*> (resolveLabelDeclaration <$?> cond) <*> (resolveLabelDeclaration <$?> post) <*> resolveLabelDeclaration body
-  resolveLabelDeclaration (Goto () label) = pure $ Goto () label
-  resolveLabelDeclaration (Continue ()) = pure $ Continue ()
-  resolveLabelDeclaration (Break ()) = pure $ Break ()
-  resolveLabelDeclaration (Return () expr) = Return () <$> resolveLabelDeclaration expr
-  resolveLabelDeclaration (Null ()) = pure $ Null ()
+  resolveLabelDeclaration (If () cond conseq altern) = If () cond <$> resolveLabelDeclaration conseq <*> (resolveLabelDeclaration <$?> altern)
+  resolveLabelDeclaration (Switch () expr body) = Switch () expr <$> resolveLabelDeclaration body
+  resolveLabelDeclaration (While () cond body) = While () cond <$> resolveLabelDeclaration body
+  resolveLabelDeclaration (DoWhile () body cond) = DoWhile () <$> resolveLabelDeclaration body <*> pure cond
+  resolveLabelDeclaration (For () ini cond post body) = For () ini cond post <$> resolveLabelDeclaration body
+  resolveLabelDeclaration statement@(Goto _ _) = pure statement
+  resolveLabelDeclaration statement@(Continue _) = pure statement
+  resolveLabelDeclaration statement@(Break _) = pure statement
+  resolveLabelDeclaration statement@(Return _ _) = pure statement
+  resolveLabelDeclaration statement@(Null _) = pure statement
 
   resolveLabelReference :: UnlabeledStatement IdentifierResolutionPhase -> SemanticAnalyzerMonad (UnlabeledStatement LabelResolvingPhase)
   resolveLabelReference (Goto () label) = Goto () <$> getLabel label
@@ -681,8 +473,7 @@ instance LabelResolver UnlabeledStatement where
 
 instance LabelResolver ForInit where
   resolveLabelDeclaration :: ForInit IdentifierResolutionPhase -> SemanticAnalyzerMonad (ForInit IdentifierResolutionPhase)
-  resolveLabelDeclaration (InitDecl decl) = InitDecl <$> resolveLabelDeclaration decl
-  resolveLabelDeclaration (InitExp expr) = InitExp <$> (resolveLabelDeclaration <$?> expr)
+  resolveLabelDeclaration = pure
 
   resolveLabelReference :: ForInit IdentifierResolutionPhase -> SemanticAnalyzerMonad (ForInit LabelResolvingPhase)
   resolveLabelReference (InitDecl decl) = InitDecl <$> resolveLabelReference decl
@@ -701,22 +492,10 @@ instance LabelResolver Label where
 
 instance LabelResolver Exp where
   resolveLabelDeclaration :: Exp IdentifierResolutionPhase -> SemanticAnalyzerMonad (Exp IdentifierResolutionPhase)
-  resolveLabelDeclaration (Constant () cons) = pure $ Constant () cons
-  resolveLabelDeclaration (Var () var) = pure $ Var () var
-  resolveLabelDeclaration (Unary () op expr) = Unary () op <$> resolveLabelDeclaration expr
-  resolveLabelDeclaration (Binary () op expr1 expr2) = Binary () op <$> resolveLabelDeclaration expr1 <*> resolveLabelDeclaration expr2
-  resolveLabelDeclaration (Assignment () lhs op rhs) = Assignment () <$> resolveLabelDeclaration lhs <*> pure op <*> resolveLabelDeclaration rhs
-  resolveLabelDeclaration (Conditional () cond conseq altern) = Conditional () <$> resolveLabelDeclaration cond <*> resolveLabelDeclaration conseq <*> resolveLabelDeclaration altern
-  resolveLabelDeclaration (FunctionCall () name args) = FunctionCall () name <$> mapM resolveLabelDeclaration args
+  resolveLabelDeclaration = pure
 
   resolveLabelReference :: Exp IdentifierResolutionPhase -> SemanticAnalyzerMonad (Exp LabelResolvingPhase)
-  resolveLabelReference (Constant () cons) = pure $ Constant () cons
-  resolveLabelReference (Var () var) = pure $ Var () var
-  resolveLabelReference (Unary () op expr) = Unary () op <$> resolveLabelReference expr
-  resolveLabelReference (Binary () op expr1 expr2) = Binary () op <$> resolveLabelReference expr1 <*> resolveLabelReference expr2
-  resolveLabelReference (Assignment () lhs op rhs) = Assignment () <$> resolveLabelReference lhs <*> pure op <*> resolveLabelReference rhs
-  resolveLabelReference (Conditional () cond conseq altern) = Conditional () <$> resolveLabelReference cond <*> resolveLabelReference conseq <*> resolveLabelReference altern
-  resolveLabelReference (FunctionCall () name args) = FunctionCall () name <$> mapM resolveLabelReference args
+  resolveLabelReference = pure . rephaseUnitExpression
 
 instance SwitchResolver Program where
   resolveSwitch :: Program LabelResolvingPhase -> SemanticAnalyzerMonad (Program SwitchResolvingPhase)
@@ -729,7 +508,11 @@ instance SwitchResolver Declaration where
 
 instance SwitchResolver FunctionDeclaration where
   resolveSwitch :: FunctionDeclaration LabelResolvingPhase -> SemanticAnalyzerMonad (FunctionDeclaration SwitchResolvingPhase)
-  resolveSwitch (FunctionDeclaration _ name params body) = modify (\env -> env {envFunctionName = Just name}) >> FunctionDeclaration () name params <$> (resolveSwitch <$?> body)
+  resolveSwitch (FunctionDeclaration _ name params Nothing) =
+    pure $ FunctionDeclaration () name params Nothing
+  resolveSwitch (FunctionDeclaration _ name params (Just body)) =
+    withFunctionName name $
+      FunctionDeclaration () name params . Just <$> resolveSwitch body
 
 instance SwitchResolver Block where
   resolveSwitch :: Block LabelResolvingPhase -> SemanticAnalyzerMonad (Block SwitchResolvingPhase)
@@ -805,13 +588,7 @@ instance SwitchResolver Label where
 
 instance SwitchResolver Exp where
   resolveSwitch :: Exp LabelResolvingPhase -> SemanticAnalyzerMonad (Exp SwitchResolvingPhase)
-  resolveSwitch (Constant () cons) = pure $ Constant () cons
-  resolveSwitch (Var () var) = pure $ Var () var
-  resolveSwitch (Unary () op expr) = Unary () op <$> resolveSwitch expr
-  resolveSwitch (Binary () op expr1 expr2) = Binary () op <$> resolveSwitch expr1 <*> resolveSwitch expr2
-  resolveSwitch (Assignment () lhs op rhs) = Assignment () <$> resolveSwitch lhs <*> pure op <*> resolveSwitch rhs
-  resolveSwitch (Conditional () cond conseq altern) = Conditional () <$> resolveSwitch cond <*> resolveSwitch conseq <*> resolveSwitch altern
-  resolveSwitch (FunctionCall () name args) = FunctionCall () name <$> mapM resolveSwitch args
+  resolveSwitch = pure . rephaseUnitExpression
 
 instance TypeChecker Program where
   resolveTypes :: Program SwitchResolvingPhase -> SemanticAnalyzerMonad (Program TypeCheckingPhase)

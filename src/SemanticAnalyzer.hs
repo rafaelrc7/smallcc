@@ -3,13 +3,13 @@ module SemanticAnalyzer where
 import           Control.Monad.Except                   (runExcept)
 import           Control.Monad.State                    (evalStateT)
 import           Parser.AST                             (Program)
-import           Parser.ParserMonad                     (ParserPhase)
+import           Parser.Phase                           (ParserPhase)
 import           SemanticAnalyzer.Error                 (SemanticError)
+import           SemanticAnalyzer.Phase                 (TypeCheckingPhase)
 import           SemanticAnalyzer.SemanticAnalyzerMonad (IdentifierResolver (..),
                                                          LabelResolver (..),
                                                          SwitchResolver (..),
                                                          TypeChecker (resolveTypes),
-                                                         TypeCheckingPhase,
                                                          emptyEnvironment)
 
 semanticAnalyze :: Program ParserPhase -> Either SemanticError (Program TypeCheckingPhase)

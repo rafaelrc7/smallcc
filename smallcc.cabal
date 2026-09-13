@@ -79,9 +79,12 @@ library
     Lexer.Scanner
     Lexer.Token
     Parser.AST
+    Parser.AST.Traversal
     Parser.Error
+    Parser.Phase
     Parser.ParserMonad
     SemanticAnalyzer.Error
+    SemanticAnalyzer.Phase
     SemanticAnalyzer.SemanticAnalyzerMonad
     Tacky.AST
 

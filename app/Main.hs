@@ -34,6 +34,7 @@ main = do
   doesFileExist sourceFile >>= flip unless (die ("Input file '" ++ sourceFile ++ "' does not exist"))
   unless (takeExtension sourceFile == ".c") $ die ("Input file '" ++ sourceFile ++ "' is not a C source file")
 
+  -- TODO: Make this more universal
   gccPath <- do
     (exitCode, stdout, stderr) <- readCreateProcessWithExitCode (shell "which gcc") ""
     if exitCode == ExitSuccess
