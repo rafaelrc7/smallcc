@@ -5,33 +5,37 @@
 
 module Parser.ParserMonad where
 
-import           Control.Applicative  (Alternative (many, (<|>)), optional)
-import           Control.Monad.Except (Except, MonadError (throwError),
-                                       handleError)
-import           Control.Monad.State  (MonadState (get, put), StateT)
-import           Data.Functor         (($>))
-import           Lexer.Token          (Token (..), TokenType)
-import qualified Lexer.Token          as TK
-import           Numeric.Natural      (Natural)
-import           Parser.AST           (AssignmentOperator (..),
-                                       Associativity (LeftAssociative, RightAssociative),
-                                       BinaryOperator (..), Block (Block),
-                                       BlockItem (..), Constant (..),
-                                       Declaration (..), Exp (..),
-                                       ForInit (InitDecl, InitExp),
-                                       FunctionDeclaration (FunctionDeclaration),
-                                       Identifier, Label (..),
-                                       Precedence (Precedence), Program (..),
-                                       Statement (..),
-                                       UnaryAssignmentOperator (PostDecrement, PostIncrement, PreDecrement, PreIncrement),
-                                       UnaryOperator (Complement, Negate, Not, UnaryAssignmentOperator),
-                                       UnlabeledStatement (..),
-                                       VarDeclaration (VarDeclaration),
-                                       precedence)
-import           Parser.Error         (ParserError, expectedEOF, unexpectedEOF,
-                                       unexpectedToken)
-import           Parser.Phase         (ParserPhase)
-import           Pretty               (PrettyPrinter (pretty))
+import           Control.Applicative    (Alternative (many, some, (<|>)),
+                                         optional)
+import           Control.Monad.Except   (Except, MonadError (throwError),
+                                         handleError)
+import           Control.Monad.State    (MonadState (get, put), StateT)
+import           Data.Functor           (($>))
+import           Lexer.Token            (Token (..), TokenType)
+import qualified Lexer.Token            as TK
+import           Numeric.Natural        (Natural)
+import           Parser.AST             (AssignmentOperator (..),
+                                         Associativity (LeftAssociative, RightAssociative),
+                                         BinaryOperator (..), Block (Block),
+                                         BlockItem (..), Constant (..),
+                                         Declaration (..), Exp (..),
+                                         ForInit (InitDecl, InitExp),
+                                         FunctionDeclaration (FunctionDeclaration),
+                                         Identifier, Label (..),
+                                         Precedence (Precedence), Program (..),
+                                         Statement (..),
+                                         StorageClass (Extern, Static),
+                                         UnaryAssignmentOperator (PostDecrement, PostIncrement, PreDecrement, PreIncrement),
+                                         UnaryOperator (Complement, Negate, Not, UnaryAssignmentOperator),
+                                         UnlabeledStatement (..),
+                                         VarDeclaration (VarDeclaration),
+                                         precedence)
+import           Parser.Error           (ParserError (InvalidStorageClassSpecifier, InvalidTypeSpecifier, MissingTypeSpecifier),
+                                         expectedEOF, unexpectedEOF,
+                                         unexpectedToken)
+import           Parser.Phase           (ParserPhase)
+import           Pretty                 (PrettyPrinter (pretty))
+import           SemanticAnalyzer.Phase (Typ (Int))
 
 -- ParserMonad --
 
@@ -63,24 +67,68 @@ expect s =
 
 -- Parsing Grammar --
 
--- <program> ::= {<function>}
+-- <program> ::= {<declaration>}
 instance Parser (Program ParserPhase) where
   parse :: ParserMonad (Program ParserPhase)
-  parse = Program <$> many parse <* expectEOF
+  parse = Program <$> parseProgramDeclarations <* expectEOF
+    where
+      parseProgramDeclarations :: ParserMonad [Declaration ParserPhase]
+      parseProgramDeclarations =
+        get >>= \case
+          [] -> pure []
+          _  -> (:) <$> parse <*> parseProgramDeclarations
+
+-- <specifier> ::= "int" | "static" | "extern"
+data DeclarationSpecifier
+  = TypeSpecifier TypeSpecifier
+  | StorageSpecifier StorageClass
+
+data TypeSpecifier
+  = IntSpecifier
+
+instance Parser DeclarationSpecifier where
+  parse :: ParserMonad DeclarationSpecifier
+  parse = StorageSpecifier <$> parse <|> TypeSpecifier <$> parse
+
+instance Parser StorageClass where
+  parse :: ParserMonad StorageClass
+  parse = expect (TK.Keyword TK.Static) $> Static
+      <|> expect (TK.Keyword TK.Extern) $> Extern
+
+instance Parser TypeSpecifier where
+  parse :: ParserMonad TypeSpecifier
+  parse = expect (TK.Keyword TK.Int) $> IntSpecifier
 
 -- <declaration> ::= <function-declaration> | <var-declaration>
 instance Parser (Declaration ParserPhase) where
   parse :: ParserMonad (Declaration ParserPhase)
-  parse =
-    VarDecl <$> parse
+  parse = VarDecl <$> parse
       <|> FunDecl <$> parse
 
--- <function-declaration> ::= "int" <identifier> "(" <param-list> ")" (<block> | ";")
--- <param-lsit> :: = "void" | "int" <identifier> {"," "int" <identifier>}
+parseDeclarationSpecifiers :: ParserMonad (Typ, Maybe StorageClass)
+parseDeclarationSpecifiers = do
+  specifiers <- some parse
+  typ <- normaliseTypeSpecifier [typ | TypeSpecifier typ <- specifiers]
+  storageClass <- normaliseStorageClass [storageClass | StorageSpecifier storageClass <- specifiers]
+  return (typ, storageClass )
+
+  where
+    normaliseTypeSpecifier :: [TypeSpecifier] -> ParserMonad Typ
+    normaliseTypeSpecifier []             = throwError MissingTypeSpecifier
+    normaliseTypeSpecifier [IntSpecifier] = return Int
+    normaliseTypeSpecifier  (_:_:_)       = throwError InvalidTypeSpecifier
+
+    normaliseStorageClass :: [StorageClass] -> ParserMonad (Maybe StorageClass)
+    normaliseStorageClass []      = return Nothing
+    normaliseStorageClass [sc]    = return $ Just sc
+    normaliseStorageClass (_:_:_) = throwError InvalidStorageClassSpecifier
+
+-- <function-declaration> ::= {<specifier>}+ <identifier> "(" <param-list> ")" (<block> | ";")
+-- <param-list> :: = "void" | "int" <identifier> {"," "int" <identifier>}
 instance Parser (FunctionDeclaration ParserPhase) where
   parse :: ParserMonad (FunctionDeclaration ParserPhase)
   parse = do
-    expect (TK.Keyword TK.Int)
+    (_typ, storageClass) <- parseDeclarationSpecifiers
     name <- parse
     expect TK.OpenParens
     params <-
@@ -90,17 +138,29 @@ instance Parser (FunctionDeclaration ParserPhase) where
     body <-
       expect TK.Semicolon $> Nothing
         <|> Just <$> parse
-    return $ FunctionDeclaration () name params body
+    return $ FunctionDeclaration () name params body storageClass
 
--- <var-declaration> ::= "int" <identifier> ["=" <exp>] ";"
+-- <var-declaration> ::= {<specifier>}+ <identifier> ["=" <exp>] ";"
 instance Parser (VarDeclaration ParserPhase) where
   parse :: ParserMonad (VarDeclaration ParserPhase)
-  parse = expect (TK.Keyword TK.Int) *> (VarDeclaration () <$> parse <*> optional (expect TK.Equals *> parse)) <* expect TK.Semicolon
+  parse = do
+    (_typ, storageClass) <- parseDeclarationSpecifiers
+    name <- parse
+    initialiser <- optional $ expect TK.Equals *> parse
+    expect TK.Semicolon
+    return $ VarDeclaration () name initialiser storageClass
 
 -- <block> ::= "{" {<block-item>} "}"
 instance Parser (Block ParserPhase) where
   parse :: ParserMonad (Block ParserPhase)
-  parse = expect TK.OpenBrace *> (Block <$> many parse) <* expect TK.CloseBrace
+  parse = expect TK.OpenBrace *> (Block <$> parseBlockItems) <* expect TK.CloseBrace
+    where
+      parseBlockItems :: ParserMonad [BlockItem ParserPhase]
+      parseBlockItems =
+        get >>= \case
+          [] -> throwError $ unexpectedEOF (pretty TK.CloseBrace)
+          Token TK.CloseBrace _ _ : _ -> pure []
+          _ -> (:) <$> parse <*> parseBlockItems
 
 -- <block_item> ::= <statement> | <declaration>
 instance Parser (BlockItem ParserPhase) where

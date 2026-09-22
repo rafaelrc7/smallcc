@@ -14,13 +14,13 @@ import           Data.Text       (Text)
 import qualified Data.Text       as T
 import           GHC.Types       (Constraint, Type)
 import           Numeric.Natural (Natural)
-import           Pretty          (PrettyPrinter (..), identLines)
+import           Pretty          (PrettyPrinter (..), identLines, (<+>))
 
 type Identifier = Text
 
 -- AST Definition --
 
-newtype Program p = Program [FunctionDeclaration p]
+newtype Program p = Program [Declaration p]
 
 deriving instance (Forall Show p) => Show (Program p)
 deriving instance (Forall Eq p) => Eq (Program p)
@@ -34,13 +34,13 @@ deriving instance (Forall Show p) => Show (Declaration p)
 deriving instance (Forall Eq p) => Eq (Declaration p)
 deriving instance (Forall Ord p) => Ord (Declaration p)
 
-data FunctionDeclaration p = FunctionDeclaration (XFunDecl p) Identifier [Identifier] (Maybe (Block p))
+data FunctionDeclaration p = FunctionDeclaration (XFunDecl p) Identifier [Identifier] (Maybe (Block p)) (Maybe StorageClass)
 
 deriving instance (Forall Show p) => Show (FunctionDeclaration p)
 deriving instance (Forall Eq p) => Eq (FunctionDeclaration p)
 deriving instance (Forall Ord p) => Ord (FunctionDeclaration p)
 
-data VarDeclaration p = VarDeclaration (XVarDecl p) Identifier (Maybe (Exp p))
+data VarDeclaration p = VarDeclaration (XVarDecl p) Identifier (Maybe (Exp p)) (Maybe StorageClass)
 
 deriving instance (Forall Show p) => Show (VarDeclaration p)
 deriving instance (Forall Eq p) => Eq (VarDeclaration p)
@@ -170,6 +170,9 @@ data AssignmentOperator
   | BitShiftRightAssign
   deriving (Show, Eq, Ord)
 
+data StorageClass = Static | Extern
+  deriving (Show, Eq, Ord)
+
 -- Binary Operator Precedence --
 
 data Associativity = LeftAssociative | RightAssociative
@@ -269,8 +272,9 @@ instance (PrettyPrinter (XCaseV p)) => PrettyPrinter (Program p) where
 
 instance (PrettyPrinter (XCaseV p)) => PrettyPrinter (FunctionDeclaration p) where
   pretty :: (PrettyPrinter (XCaseV p)) => FunctionDeclaration p -> Text
-  pretty (FunctionDeclaration _ name params body) =
-    "int "
+  pretty (FunctionDeclaration _ name params body storageClass) =
+    pretty storageClass
+      <+> "int "
       <> name
       <> "("
       <> T.intercalate ", " (map pretty params)
@@ -331,8 +335,8 @@ instance (PrettyPrinter (XCaseV p)) => PrettyPrinter (Declaration p) where
 
 instance PrettyPrinter (VarDeclaration p) where
   pretty :: VarDeclaration p -> Text
-  pretty (VarDeclaration _ name Nothing) = "int " <> name <> ";\n"
-  pretty (VarDeclaration _ name (Just i)) = "int " <> name <> " = " <> pretty i <> ";\n"
+  pretty (VarDeclaration _ name Nothing storageClass) = pretty storageClass <+> "int " <> name <> ";\n"
+  pretty (VarDeclaration _ name (Just i) storageClass) = pretty storageClass <+> "int " <> name <> " = " <> pretty i <> ";\n"
 
 instance PrettyPrinter (Exp p) where
   pretty :: Exp p -> Text
@@ -398,3 +402,9 @@ instance PrettyPrinter AssignmentOperator where
   pretty BitXORAssign        = "^="
   pretty BitShiftLeftAssign  = "<<="
   pretty BitShiftRightAssign = ">>="
+
+instance PrettyPrinter StorageClass where
+  pretty :: StorageClass -> Text
+  pretty Extern = "extern"
+  pretty Static = "static"
+
