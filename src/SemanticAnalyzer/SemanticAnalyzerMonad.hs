@@ -7,7 +7,7 @@ module SemanticAnalyzer.SemanticAnalyzerMonad where
 import           Control.Applicative    (asum)
 import           Control.Monad          (when)
 import           Control.Monad.Except   (Except, MonadError (..))
-import           Control.Monad.State    (StateT, gets, modify)
+import           Control.Monad.State    (StateT, gets, modify, modify')
 import           Data.Bits              (Bits (complement), shiftL, shiftR, xor,
                                          (.&.), (.|.))
 import           Data.Map               (Map, (!))
@@ -23,7 +23,8 @@ import           Parser.AST             (BinaryOperator (..), Block (..),
                                          ForInit (..),
                                          FunctionDeclaration (FunctionDeclaration),
                                          Identifier, Label (..), Program (..),
-                                         Statement (..), UnaryOperator (..),
+                                         Statement (..), StorageClass (Extern),
+                                         UnaryOperator (..),
                                          UnlabeledStatement (..),
                                          VarDeclaration (VarDeclaration))
 import           Parser.AST.Traversal   (rephaseUnitExpression)
@@ -66,26 +67,50 @@ emptyEnvironment =
 
 type SemanticAnalyzerMonad a = StateT Environment (Except SemanticError) a
 
+nextUniqueID :: SemanticAnalyzerMonad Natural
+nextUniqueID = do
+  identifierCounter <- gets envIdentifierCounter
+  let identifierCounter' = succ identifierCounter
+  modify' (\env -> env {envIdentifierCounter = identifierCounter'})
+  return identifierCounter'
+
 resolveNewIdentifier :: Bool -> Identifier -> SemanticAnalyzerMonad Identifier
-resolveNewIdentifier hasLinkage name =
-  do
-    currentScope <- gets envCurrentScope
-    case M.lookup name currentScope of
-      Just (_, False) -> throwError $ DuplicateDeclaration name
-      Just (_, True) | not hasLinkage -> throwError $ DuplicateDeclaration name
-      _ ->
-        do
-          name' <-
-            if hasLinkage
-              then return name
-              else do
-                identifierCounter <- gets envIdentifierCounter
-                let identifierCounter' = succ identifierCounter
-                modify (\env -> env {envIdentifierCounter = identifierCounter'})
-                return $ name <> "." <> T.pack (show identifierCounter')
-          let currentScope' = M.insert name (name', hasLinkage) currentScope
-          modify (\env -> env {envCurrentScope = currentScope'})
-          return name'
+resolveNewIdentifier hasLinkage name = do
+  currentScope <- gets envCurrentScope
+  case M.lookup name currentScope of
+    Just (_, False) -> throwError $ DuplicateDeclaration name
+    Just (_, True) | not hasLinkage -> throwError $ DuplicateDeclaration name
+    Just (resolvedName, True) -> pure resolvedName
+    Nothing -> do
+      resolvedName <-
+        if hasLinkage then
+          pure name
+        else do
+          uniqueID <- nextUniqueID
+          pure $ name <> "." <> T.pack (show uniqueID)
+      modify' $ \env ->
+        env
+          { envCurrentScope =
+              M.insert name (resolvedName, hasLinkage) currentScope
+          }
+      pure resolvedName
+
+resolveVariableDeclaration :: Bool -> VarDeclaration ParserPhase -> SemanticAnalyzerMonad (VarDeclaration IdentifierResolutionPhase)
+resolveVariableDeclaration hasLinkage (VarDeclaration () name initialisation storageClass) = do
+  name' <- resolveNewIdentifier hasLinkage name
+  initialisation' <- traverse resolveIdentifiers initialisation
+  pure $ VarDeclaration () name' initialisation' storageClass
+
+resolveFileScopeVariableDeclaration :: VarDeclaration ParserPhase -> SemanticAnalyzerMonad (VarDeclaration IdentifierResolutionPhase)
+resolveFileScopeVariableDeclaration = resolveVariableDeclaration True
+
+resolveLocalVariableDeclaration :: VarDeclaration ParserPhase -> SemanticAnalyzerMonad (VarDeclaration IdentifierResolutionPhase)
+resolveLocalVariableDeclaration declaration@(VarDeclaration _ _ _ storageClass) =
+  resolveVariableDeclaration (storageClass == Just Extern) declaration
+
+resolveFileScopeDeclaration :: Declaration ParserPhase -> SemanticAnalyzerMonad (Declaration IdentifierResolutionPhase)
+resolveFileScopeDeclaration (FunDecl declaration) = FunDecl <$> resolveIdentifiers declaration
+resolveFileScopeDeclaration (VarDecl declaration) = VarDecl <$> resolveFileScopeVariableDeclaration declaration
 
 getIdentifier :: Identifier -> SemanticAnalyzerMonad Identifier
 getIdentifier identifier = do
@@ -96,30 +121,25 @@ getIdentifier identifier = do
     Just (identifier', _) -> return identifier'
 
 resolveLabel :: Identifier -> SemanticAnalyzerMonad Identifier
-resolveLabel label =
-  do
-    functionName <- gets envFunctionName
-    labelCounter <- gets envIdentifierCounter
-    labelEnv <- gets envLabelEnv
-    let label' = maybe "" (<> ".") functionName <> label
-    if label' `M.member` labelEnv
-      then throwError $ DuplicateLabelDeclaration label
-      else do
-        let labelCounter' = succ labelCounter
-        let label'' = label' <> "." <> T.pack (show labelCounter')
-        let labelEnv' = M.insert label' label'' labelEnv
-        modify (\env -> env {envLabelEnv = labelEnv', envIdentifierCounter = labelCounter'})
-        return label''
+resolveLabel label = do
+  functionName <- gets envFunctionName
+  labelEnv <- gets envLabelEnv
+  let label' = maybe "" (<> ".") functionName <> label
+  if label' `M.member` labelEnv then
+    throwError $ DuplicateLabelDeclaration label
+  else do
+    labelCounter <- nextUniqueID
+    let label'' = label' <> "." <> T.pack (show labelCounter)
+    let labelEnv' = M.insert label' label'' labelEnv
+    modify (\env -> env {envLabelEnv = labelEnv'})
+    return label''
 
 newLabel :: Identifier -> SemanticAnalyzerMonad Identifier
-newLabel caption =
-  do
-    functionName <- gets envFunctionName
-    labelCounter <- gets envIdentifierCounter
-    let labelCounter' = succ labelCounter
-    let label' = fromMaybe "" functionName <> "." <> caption <> "." <> T.pack (show labelCounter')
-    modify (\env -> env {envIdentifierCounter = labelCounter'})
-    return label'
+newLabel caption = do
+  functionName <- gets envFunctionName
+  labelCounter <- nextUniqueID
+  let label' = fromMaybe "" functionName <> "." <> caption <> "." <> T.pack (show labelCounter)
+  return label'
 
 getLabel :: Identifier -> SemanticAnalyzerMonad Identifier
 getLabel label = do
@@ -131,22 +151,20 @@ getLabel label = do
     Just label'' -> return label''
 
 localState :: (Environment -> Environment) -> (Environment -> Environment) -> SemanticAnalyzerMonad a -> SemanticAnalyzerMonad a
-localState push pop action =
-  do
-    modify push
-    result <- action
-    modify pop
-    return result
+localState push pop action = do
+  modify push
+  result <- action
+  modify pop
+  return result
 
 withNewVarScope :: SemanticAnalyzerMonad a -> SemanticAnalyzerMonad a
-withNewVarScope action =
-  do
-    currentScopeVarEnv <- gets envCurrentScope
-    upperScopesVarEnvs <- gets envEnclosingScopes
-    localState
-      (\env -> env {envCurrentScope = M.empty, envEnclosingScopes = currentScopeVarEnv : upperScopesVarEnvs})
-      (\env -> env {envCurrentScope = currentScopeVarEnv, envEnclosingScopes = upperScopesVarEnvs})
-      action
+withNewVarScope action = do
+  currentScopeVarEnv <- gets envCurrentScope
+  upperScopesVarEnvs <- gets envEnclosingScopes
+  localState
+    (\env -> env {envCurrentScope = M.empty, envEnclosingScopes = currentScopeVarEnv : upperScopesVarEnvs})
+    (\env -> env {envCurrentScope = currentScopeVarEnv, envEnclosingScopes = upperScopesVarEnvs})
+    action
 
 withFunctionName :: Identifier -> SemanticAnalyzerMonad a -> SemanticAnalyzerMonad a
 withFunctionName functionName action = do
@@ -157,13 +175,12 @@ withFunctionName functionName action = do
     action
 
 withEnclosingLabel :: EnclosingLabel -> SemanticAnalyzerMonad a -> SemanticAnalyzerMonad a
-withEnclosingLabel label action =
-  do
-    enclosingLabels <- gets envEnclosingLabels
-    localState
-      (\env -> env {envEnclosingLabels = label : enclosingLabels})
-      (\env -> env {envEnclosingLabels = enclosingLabels})
-      action
+withEnclosingLabel label action = do
+  enclosingLabels <- gets envEnclosingLabels
+  localState
+    (\env -> env {envEnclosingLabels = label : enclosingLabels})
+    (\env -> env {envEnclosingLabels = enclosingLabels})
+    action
 
 withEnclosingLoop :: Identifier -> SemanticAnalyzerMonad a -> SemanticAnalyzerMonad a
 withEnclosingLoop = withEnclosingLabel . LLoop
@@ -172,13 +189,12 @@ withEnclosingSwitch :: Identifier -> SemanticAnalyzerMonad a -> SemanticAnalyzer
 withEnclosingSwitch = withEnclosingLabel . LSwitch
 
 withSwitchLabels :: SemanticAnalyzerMonad a -> SemanticAnalyzerMonad a
-withSwitchLabels action =
-  do
-    switchLabels <- gets envSwitchLabels
-    localState
-      (\env -> env {envSwitchLabels = Just M.empty})
-      (\env -> env {envSwitchLabels = switchLabels})
-      action
+withSwitchLabels action = do
+  switchLabels <- gets envSwitchLabels
+  localState
+    (\env -> env {envSwitchLabels = Just M.empty})
+    (\env -> env {envSwitchLabels = switchLabels})
+    action
 
 getEnclosingLoopLabel :: SemanticAnalyzerMonad Identifier
 getEnclosingLoopLabel = gets envEnclosingLabels >>= getEnclosingLoopLabel'
@@ -197,13 +213,12 @@ getEnclosingSwitchLabel = gets envEnclosingLabels >>= getEnclosingSwitchLabel'
     getEnclosingSwitchLabel' (_ : ls) = getEnclosingSwitchLabel' ls
 
 getEnclosingLabel :: SemanticAnalyzerMonad Identifier
-getEnclosingLabel =
-  do
-    enclosingLabels <- gets envEnclosingLabels
-    case enclosingLabels of
-      (LLoop label : _)   -> return label
-      (LSwitch label : _) -> return label
-      []                  -> throwError StatementOutsideSwitchOrLoop
+getEnclosingLabel = do
+  enclosingLabels <- gets envEnclosingLabels
+  case enclosingLabels of
+    (LLoop label : _)   -> return label
+    (LSwitch label : _) -> return label
+    []                  -> throwError StatementOutsideSwitchOrLoop
 
 collapseConstantExp :: Exp p -> SemanticAnalyzerMonad Constant
 collapseConstantExp (Unary _ Complement expr) = collapseConstantExp expr >>= \(CInt val) -> return . CInt . complement $ val
@@ -261,15 +276,9 @@ getConstType :: Constant -> Typ
 getConstType (CInt _) = Int
 
 addSymbolType :: Identifier -> Typ -> SemanticAnalyzerMonad ()
-addSymbolType name typ =
-  do
-    symbolTypes <- gets envSymbolTypes
-    modify (\env -> env {envSymbolTypes = M.insert name typ symbolTypes})
-
-(<$?>) :: (Applicative f) => (t -> f a) -> Maybe t -> f (Maybe a)
-f <$?> x = case x of
-  Just x' -> Just <$> f x'
-  Nothing -> pure Nothing
+addSymbolType name typ = do
+  symbolTypes <- gets envSymbolTypes
+  modify (\env -> env {envSymbolTypes = M.insert name typ symbolTypes})
 
 class IdentifierResolver a where
   resolveIdentifiers :: a ParserPhase -> SemanticAnalyzerMonad (a IdentifierResolutionPhase)
@@ -286,7 +295,7 @@ class TypeChecker a where
 
 instance IdentifierResolver Program where
   resolveIdentifiers :: Program ParserPhase -> SemanticAnalyzerMonad (Program IdentifierResolutionPhase)
-  resolveIdentifiers (Program func) = Program <$> mapM resolveIdentifiers func
+  resolveIdentifiers (Program declarations) = Program <$> mapM resolveFileScopeDeclaration declarations
 
 instance IdentifierResolver Declaration where
   resolveIdentifiers :: Declaration ParserPhase -> SemanticAnalyzerMonad (Declaration IdentifierResolutionPhase)
@@ -295,22 +304,21 @@ instance IdentifierResolver Declaration where
 
 instance IdentifierResolver FunctionDeclaration where
   resolveIdentifiers :: FunctionDeclaration ParserPhase -> SemanticAnalyzerMonad (FunctionDeclaration IdentifierResolutionPhase)
-  resolveIdentifiers (FunctionDeclaration _ name params body) =
-    do
-      name' <- resolveNewIdentifier True name
-      currentName <- gets envFunctionName
-      modify (\env -> env {envFunctionName = Just name})
-      fun <- withNewVarScope $ do
-        params' <- mapM (resolveNewIdentifier False) params
-        body' <- case body of
-          Nothing -> return Nothing
-          Just (Block body') ->
-            if isNothing currentName
-              then Just <$> (Block <$> mapM resolveIdentifiers body')
-              else throwError NestedFunctionDefinition
-        return $ FunctionDeclaration () name' params' body'
-      modify (\env -> env {envFunctionName = currentName})
-      return fun
+  resolveIdentifiers (FunctionDeclaration _ name params body storageClass) = do
+    name' <- resolveNewIdentifier True name
+    currentName <- gets envFunctionName
+    modify (\env -> env {envFunctionName = Just name})
+    fun <- withNewVarScope $ do
+      params' <- mapM (resolveNewIdentifier False) params
+      body' <- case body of
+        Nothing -> return Nothing
+        Just (Block body') ->
+          if isNothing currentName
+            then Just <$> (Block <$> mapM resolveIdentifiers body')
+            else throwError NestedFunctionDefinition
+      return $ FunctionDeclaration () name' params' body' storageClass
+    modify (\env -> env {envFunctionName = currentName})
+    return fun
 
 instance IdentifierResolver Block where
   resolveIdentifiers :: Block ParserPhase -> SemanticAnalyzerMonad (Block IdentifierResolutionPhase)
@@ -323,7 +331,7 @@ instance IdentifierResolver BlockItem where
 
 instance IdentifierResolver VarDeclaration where
   resolveIdentifiers :: VarDeclaration ParserPhase -> SemanticAnalyzerMonad (VarDeclaration IdentifierResolutionPhase)
-  resolveIdentifiers (VarDeclaration () var initialisation) = VarDeclaration () <$> resolveNewIdentifier False var <*> (resolveIdentifiers <$?> initialisation)
+  resolveIdentifiers = resolveLocalVariableDeclaration
 
 instance IdentifierResolver Statement where
   resolveIdentifiers :: Statement ParserPhase -> SemanticAnalyzerMonad (Statement IdentifierResolutionPhase)
@@ -334,11 +342,11 @@ instance IdentifierResolver UnlabeledStatement where
   resolveIdentifiers :: UnlabeledStatement ParserPhase -> SemanticAnalyzerMonad (UnlabeledStatement IdentifierResolutionPhase)
   resolveIdentifiers (Expression () expr) = Expression () <$> resolveIdentifiers expr
   resolveIdentifiers (Compound () block) = Compound () <$> resolveIdentifiers block
-  resolveIdentifiers (If () cond conseq altern) = If () <$> resolveIdentifiers cond <*> resolveIdentifiers conseq <*> (resolveIdentifiers <$?> altern)
+  resolveIdentifiers (If () cond conseq altern) = If () <$> resolveIdentifiers cond <*> resolveIdentifiers conseq <*> traverse resolveIdentifiers altern
   resolveIdentifiers (Switch () expr body) = Switch () <$> resolveIdentifiers expr <*> resolveIdentifiers body
   resolveIdentifiers (While () cond body) = While () <$> resolveIdentifiers cond <*> resolveIdentifiers body
   resolveIdentifiers (DoWhile () body cond) = DoWhile () <$> resolveIdentifiers body <*> resolveIdentifiers cond
-  resolveIdentifiers (For () ini cond post body) = withNewVarScope $ For () <$> resolveIdentifiers ini <*> (resolveIdentifiers <$?> cond) <*> (resolveIdentifiers <$?> post) <*> resolveIdentifiers body
+  resolveIdentifiers (For () ini cond post body) = withNewVarScope $ For () <$> resolveIdentifiers ini <*> traverse resolveIdentifiers cond <*> traverse resolveIdentifiers post <*> resolveIdentifiers body
   resolveIdentifiers (Goto () label) = pure $ Goto () label
   resolveIdentifiers (Continue ()) = pure $ Continue ()
   resolveIdentifiers (Break ()) = pure $ Break ()
@@ -348,7 +356,7 @@ instance IdentifierResolver UnlabeledStatement where
 instance IdentifierResolver ForInit where
   resolveIdentifiers :: ForInit ParserPhase -> SemanticAnalyzerMonad (ForInit IdentifierResolutionPhase)
   resolveIdentifiers (InitDecl decl) = InitDecl <$> resolveIdentifiers decl
-  resolveIdentifiers (InitExp expr) = InitExp <$> (resolveIdentifiers <$?> expr)
+  resolveIdentifiers (InitExp expr) = InitExp <$> traverse resolveIdentifiers expr
 
 instance IdentifierResolver Label where
   resolveIdentifiers :: Label ParserPhase -> SemanticAnalyzerMonad (Label IdentifierResolutionPhase)
@@ -378,7 +386,8 @@ instance LabelResolver Program where
 
 instance LabelResolver Declaration where
   resolveLabelDeclaration :: Declaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (Declaration IdentifierResolutionPhase)
-  resolveLabelDeclaration = pure
+  resolveLabelDeclaration (FunDecl decl) = FunDecl <$> resolveLabelDeclaration decl
+  resolveLabelDeclaration decl@(VarDecl _) = pure decl
 
   resolveLabelReference :: Declaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (Declaration LabelResolvingPhase)
   resolveLabelReference (FunDecl decl) = FunDecl <$> resolveLabelReference decl
@@ -386,17 +395,17 @@ instance LabelResolver Declaration where
 
 instance LabelResolver FunctionDeclaration where
   resolveLabelDeclaration :: FunctionDeclaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (FunctionDeclaration IdentifierResolutionPhase)
-  resolveLabelDeclaration declaration@(FunctionDeclaration _ _ _ Nothing) = pure declaration
-  resolveLabelDeclaration (FunctionDeclaration _ name params (Just body)) =
+  resolveLabelDeclaration declaration@(FunctionDeclaration _ _ _ Nothing _storageClass) = pure declaration
+  resolveLabelDeclaration (FunctionDeclaration _ name params (Just body) storageClass) =
     withFunctionName name $
-      FunctionDeclaration () name params . Just <$> resolveLabelDeclaration body
+      FunctionDeclaration () name params . Just <$> resolveLabelDeclaration body <*> pure storageClass
 
   resolveLabelReference :: FunctionDeclaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (FunctionDeclaration LabelResolvingPhase)
-  resolveLabelReference (FunctionDeclaration _ name params Nothing) =
-    pure $ FunctionDeclaration () name params Nothing
-  resolveLabelReference (FunctionDeclaration _ name params (Just body)) =
+  resolveLabelReference (FunctionDeclaration _ name params Nothing storageClass) =
+    pure $ FunctionDeclaration () name params Nothing storageClass
+  resolveLabelReference (FunctionDeclaration _ name params (Just body) storageClass) =
     withFunctionName name $
-      FunctionDeclaration () name params . Just <$> resolveLabelReference body
+      FunctionDeclaration () name params . Just <$> resolveLabelReference body <*> pure storageClass
 
 instance LabelResolver Block where
   resolveLabelDeclaration :: Block IdentifierResolutionPhase -> SemanticAnalyzerMonad (Block IdentifierResolutionPhase)
@@ -419,7 +428,8 @@ instance LabelResolver VarDeclaration where
   resolveLabelDeclaration = pure
 
   resolveLabelReference :: VarDeclaration IdentifierResolutionPhase -> SemanticAnalyzerMonad (VarDeclaration LabelResolvingPhase)
-  resolveLabelReference (VarDeclaration () var initialisation) = VarDeclaration () var <$> (resolveLabelReference <$?> initialisation)
+  resolveLabelReference (VarDeclaration () var initialisation storageClass)
+    = VarDeclaration () var <$> traverse resolveLabelReference initialisation <*> pure storageClass
 
 instance LabelResolver Statement where
   resolveLabelDeclaration :: Statement IdentifierResolutionPhase -> SemanticAnalyzerMonad (Statement IdentifierResolutionPhase)
@@ -434,7 +444,7 @@ instance LabelResolver UnlabeledStatement where
   resolveLabelDeclaration :: UnlabeledStatement IdentifierResolutionPhase -> SemanticAnalyzerMonad (UnlabeledStatement IdentifierResolutionPhase)
   resolveLabelDeclaration statement@(Expression _ _) = pure statement
   resolveLabelDeclaration (Compound () block) = Compound () <$> resolveLabelDeclaration block
-  resolveLabelDeclaration (If () cond conseq altern) = If () cond <$> resolveLabelDeclaration conseq <*> (resolveLabelDeclaration <$?> altern)
+  resolveLabelDeclaration (If () cond conseq altern) = If () cond <$> resolveLabelDeclaration conseq <*> traverse resolveLabelDeclaration altern
   resolveLabelDeclaration (Switch () expr body) = Switch () expr <$> resolveLabelDeclaration body
   resolveLabelDeclaration (While () cond body) = While () cond <$> resolveLabelDeclaration body
   resolveLabelDeclaration (DoWhile () body cond) = DoWhile () <$> resolveLabelDeclaration body <*> pure cond
@@ -450,7 +460,7 @@ instance LabelResolver UnlabeledStatement where
   resolveLabelReference (Return () expr) = Return () <$> resolveLabelReference expr
   resolveLabelReference (Expression () expr) = Expression () <$> resolveLabelReference expr
   resolveLabelReference (Compound () block) = Compound () <$> resolveLabelReference block
-  resolveLabelReference (If () cond conseq altern) = If () <$> resolveLabelReference cond <*> resolveLabelReference conseq <*> (resolveLabelReference <$?> altern)
+  resolveLabelReference (If () cond conseq altern) = If () <$> resolveLabelReference cond <*> resolveLabelReference conseq <*> traverse resolveLabelReference altern
   resolveLabelReference (Continue ()) = Continue <$> getEnclosingLoopLabel
   resolveLabelReference (Break ()) = Break <$> getEnclosingLabel
   resolveLabelReference (Null ()) = pure $ Null ()
@@ -469,7 +479,7 @@ instance LabelResolver UnlabeledStatement where
   resolveLabelReference (For () ini cond post body) =
     do
       loopLabel <- newLabel "for"
-      withEnclosingLoop loopLabel $ For loopLabel <$> resolveLabelReference ini <*> (resolveLabelReference <$?> cond) <*> (resolveLabelReference <$?> post) <*> resolveLabelReference body
+      withEnclosingLoop loopLabel $ For loopLabel <$> resolveLabelReference ini <*> traverse resolveLabelReference cond <*> traverse resolveLabelReference post <*> resolveLabelReference body
 
 instance LabelResolver ForInit where
   resolveLabelDeclaration :: ForInit IdentifierResolutionPhase -> SemanticAnalyzerMonad (ForInit IdentifierResolutionPhase)
@@ -477,7 +487,7 @@ instance LabelResolver ForInit where
 
   resolveLabelReference :: ForInit IdentifierResolutionPhase -> SemanticAnalyzerMonad (ForInit LabelResolvingPhase)
   resolveLabelReference (InitDecl decl) = InitDecl <$> resolveLabelReference decl
-  resolveLabelReference (InitExp expr) = InitExp <$> (resolveLabelReference <$?> expr)
+  resolveLabelReference (InitExp expr) = InitExp <$> traverse resolveLabelReference expr
 
 instance LabelResolver Label where
   resolveLabelDeclaration :: Label IdentifierResolutionPhase -> SemanticAnalyzerMonad (Label IdentifierResolutionPhase)
@@ -508,11 +518,11 @@ instance SwitchResolver Declaration where
 
 instance SwitchResolver FunctionDeclaration where
   resolveSwitch :: FunctionDeclaration LabelResolvingPhase -> SemanticAnalyzerMonad (FunctionDeclaration SwitchResolvingPhase)
-  resolveSwitch (FunctionDeclaration _ name params Nothing) =
-    pure $ FunctionDeclaration () name params Nothing
-  resolveSwitch (FunctionDeclaration _ name params (Just body)) =
+  resolveSwitch (FunctionDeclaration _ name params Nothing storageClass) =
+    pure $ FunctionDeclaration () name params Nothing storageClass
+  resolveSwitch (FunctionDeclaration _ name params (Just body) storageClass) =
     withFunctionName name $
-      FunctionDeclaration () name params . Just <$> resolveSwitch body
+      FunctionDeclaration () name params . Just <$> resolveSwitch body <*> pure storageClass
 
 instance SwitchResolver Block where
   resolveSwitch :: Block LabelResolvingPhase -> SemanticAnalyzerMonad (Block SwitchResolvingPhase)
@@ -525,7 +535,8 @@ instance SwitchResolver BlockItem where
 
 instance SwitchResolver VarDeclaration where
   resolveSwitch :: VarDeclaration LabelResolvingPhase -> SemanticAnalyzerMonad (VarDeclaration SwitchResolvingPhase)
-  resolveSwitch (VarDeclaration () var initialisation) = VarDeclaration () var <$> (resolveSwitch <$?> initialisation)
+  resolveSwitch (VarDeclaration () var initialisation storageClass)
+    = VarDeclaration () var <$> traverse resolveSwitch initialisation <*> pure storageClass
 
 instance SwitchResolver Statement where
   resolveSwitch :: Statement LabelResolvingPhase -> SemanticAnalyzerMonad (Statement SwitchResolvingPhase)
@@ -536,55 +547,52 @@ instance SwitchResolver UnlabeledStatement where
   resolveSwitch :: UnlabeledStatement LabelResolvingPhase -> SemanticAnalyzerMonad (UnlabeledStatement SwitchResolvingPhase)
   resolveSwitch (Expression () expr) = Expression () <$> resolveSwitch expr
   resolveSwitch (Compound () block) = Compound () <$> resolveSwitch block
-  resolveSwitch (If () cond conseq altern) = If () <$> resolveSwitch cond <*> resolveSwitch conseq <*> (resolveSwitch <$?> altern)
+  resolveSwitch (If () cond conseq altern) = If () <$> resolveSwitch cond <*> resolveSwitch conseq <*> traverse resolveSwitch altern
   resolveSwitch (While lb cond body) = While lb <$> resolveSwitch cond <*> resolveSwitch body
   resolveSwitch (DoWhile lb body cond) = DoWhile lb <$> resolveSwitch body <*> resolveSwitch cond
-  resolveSwitch (For lb ini cond post body) = For lb <$> resolveSwitch ini <*> (resolveSwitch <$?> cond) <*> (resolveSwitch <$?> post) <*> resolveSwitch body
+  resolveSwitch (For lb ini cond post body) = For lb <$> resolveSwitch ini <*> traverse resolveSwitch cond <*> traverse resolveSwitch post <*> resolveSwitch body
   resolveSwitch (Return () expr) = Return () <$> resolveSwitch expr
   resolveSwitch (Goto () label) = pure $ Goto () label
   resolveSwitch (Continue lb) = pure $ Continue lb
   resolveSwitch (Break lb) = pure $ Break lb
   resolveSwitch (Null ()) = pure $ Null ()
   resolveSwitch (Switch label expr body) =
-    withSwitchLabels $
-      do
-        expr' <- resolveSwitch expr
-        body' <- resolveSwitch body
-        switchLabels <- gets envSwitchLabels
-        case switchLabels of
-          Just switchLabels' -> return $ Switch (label, switchLabels') expr' body'
-          Nothing -> throwError StatementOutsideSwitch
+    withSwitchLabels $ do
+      expr' <- resolveSwitch expr
+      body' <- resolveSwitch body
+      switchLabels <- gets envSwitchLabels
+      case switchLabels of
+        Just switchLabels' -> return $ Switch (label, switchLabels') expr' body'
+        Nothing            -> throwError StatementOutsideSwitch
 
 instance SwitchResolver ForInit where
   resolveSwitch :: ForInit LabelResolvingPhase -> SemanticAnalyzerMonad (ForInit SwitchResolvingPhase)
   resolveSwitch (InitDecl decl) = InitDecl <$> resolveSwitch decl
-  resolveSwitch (InitExp expr)  = InitExp <$> (resolveSwitch <$?> expr)
+  resolveSwitch (InitExp expr)  = InitExp <$> traverse resolveSwitch expr
 
 instance SwitchResolver Label where
   resolveSwitch :: Label LabelResolvingPhase -> SemanticAnalyzerMonad (Label SwitchResolvingPhase)
   resolveSwitch (Label () label) = pure $ Label () label
-  resolveSwitch (Case label expr) =
-    do
-      switchLabels <- gets envSwitchLabels
-      constExpr <- collapseConstantExp expr
-      case switchLabels of
-        Nothing -> throwError StatementOutsideSwitch
-        Just switchLabels' ->
-          let key = SCase constExpr
-           in if key `M.member` switchLabels'
-                then throwError DuplicateCaseValue
-                else modify (\env -> env {envSwitchLabels = Just $ M.insert (SCase constExpr) label switchLabels'})
-      return $ Case label constExpr
-  resolveSwitch (Default label) =
-    do
-      switchLabels <- gets envSwitchLabels
-      case switchLabels of
-        Nothing -> throwError StatementOutsideSwitch
-        Just switchLabels' ->
-          if SDefault `M.member` switchLabels'
-            then throwError DuplicateDefaultValue
-            else modify (\env -> env {envSwitchLabels = Just $ M.insert SDefault label switchLabels'})
-      return $ Default label
+  resolveSwitch (Case label expr) = do
+    switchLabels <- gets envSwitchLabels
+    constExpr <- collapseConstantExp expr
+    case switchLabels of
+      Nothing -> throwError StatementOutsideSwitch
+      Just switchLabels' ->
+        let key = SCase constExpr
+         in if key `M.member` switchLabels'
+            then throwError DuplicateCaseValue
+            else modify (\env -> env {envSwitchLabels = Just $ M.insert (SCase constExpr) label switchLabels'})
+    return $ Case label constExpr
+  resolveSwitch (Default label) = do
+    switchLabels <- gets envSwitchLabels
+    case switchLabels of
+      Nothing -> throwError StatementOutsideSwitch
+      Just switchLabels' ->
+        if SDefault `M.member` switchLabels'
+          then throwError DuplicateDefaultValue
+          else modify (\env -> env {envSwitchLabels = Just $ M.insert SDefault label switchLabels'})
+    return $ Default label
 
 instance SwitchResolver Exp where
   resolveSwitch :: Exp LabelResolvingPhase -> SemanticAnalyzerMonad (Exp SwitchResolvingPhase)
@@ -601,46 +609,44 @@ instance TypeChecker Declaration where
 
 instance TypeChecker VarDeclaration where
   resolveTypes :: VarDeclaration SwitchResolvingPhase -> SemanticAnalyzerMonad (VarDeclaration TypeCheckingPhase)
-  resolveTypes (VarDeclaration () name initialisation) =
-    do
-      let varType = Int
-      addSymbolType name varType
-      initialisation' <- case initialisation of
-        Nothing -> return Nothing
-        Just ini' -> do
-          initialisation' <- resolveTypes ini'
-          when (varType /= getExpType initialisation') $ throwError IncompatibleTypes
-          return $ Just initialisation'
+  resolveTypes (VarDeclaration () name initialisation storageClass) = do
+    let varType = Int
+    addSymbolType name varType
+    initialisation' <- case initialisation of
+      Nothing -> return Nothing
+      Just ini' -> do
+        initialisation' <- resolveTypes ini'
+        when (varType /= getExpType initialisation') $ throwError IncompatibleTypes
+        return $ Just initialisation'
 
-      return $ VarDeclaration varType name initialisation'
+    return $ VarDeclaration varType name initialisation' storageClass
 
 instance TypeChecker FunctionDeclaration where
   resolveTypes :: FunctionDeclaration SwitchResolvingPhase -> SemanticAnalyzerMonad (FunctionDeclaration TypeCheckingPhase)
-  resolveTypes (FunctionDeclaration () name params body) =
-    -- FunctionDeclaration (Fun (map (const Int) params) Int) name params <$> (resolveTypes <$?> body)
-    do
-      symbolTypes <- gets envSymbolTypes
-      definedFunctions <- gets envDefinedFunctions
+  resolveTypes (FunctionDeclaration () name params body storageClass) = do
+    -- FunctionDeclaration (Fun (map (const Int) params) Int) name params <$> traverse resolveTypes body
+    symbolTypes <- gets envSymbolTypes
+    definedFunctions <- gets envDefinedFunctions
 
-      let funType = Fun (map (const Int) params) Int
-      let hasBody = isJust body
+    let funType = Fun (map (const Int) params) Int
+    let hasBody = isJust body
 
-      case M.lookup name symbolTypes of
-        Just funType' -> do
-          when (funType' /= funType) $ throwError IncompatibleTypes
-          when (hasBody && S.member name definedFunctions) $ throwError FunctionDefinedMoreThanOnce
-        Nothing -> pure ()
+    case M.lookup name symbolTypes of
+      Just funType' -> do
+        when (funType' /= funType) $ throwError IncompatibleTypes
+        when (hasBody && S.member name definedFunctions) $ throwError FunctionDefinedMoreThanOnce
+      Nothing -> pure ()
 
-      modify (\env -> env {envSymbolTypes = M.insert name funType symbolTypes})
+    modify (\env -> env {envSymbolTypes = M.insert name funType symbolTypes})
 
-      body' <- case body of
-        Just b -> do
-          mapM_ (`addSymbolType` Int) params
-          modify (\env -> env {envDefinedFunctions = S.insert name definedFunctions})
-          Just <$> resolveTypes b
-        Nothing -> return Nothing
+    body' <- case body of
+      Just b -> do
+        mapM_ (`addSymbolType` Int) params
+        modify (\env -> env {envDefinedFunctions = S.insert name definedFunctions})
+        Just <$> resolveTypes b
+      Nothing -> return Nothing
 
-      return $ FunctionDeclaration funType name params body'
+    return $ FunctionDeclaration funType name params body' storageClass
 
 instance TypeChecker Block where
   resolveTypes :: Block SwitchResolvingPhase -> SemanticAnalyzerMonad (Block TypeCheckingPhase)
@@ -660,10 +666,10 @@ instance TypeChecker UnlabeledStatement where
   resolveTypes :: UnlabeledStatement SwitchResolvingPhase -> SemanticAnalyzerMonad (UnlabeledStatement TypeCheckingPhase)
   resolveTypes (Expression () expr) = resolveTypes expr >>= \expr' -> return $ Expression (getExpType expr') expr'
   resolveTypes (Compound () block) = Compound () <$> resolveTypes block
-  resolveTypes (If () cond conseq altern) = If () <$> resolveTypes cond <*> resolveTypes conseq <*> (resolveTypes <$?> altern)
+  resolveTypes (If () cond conseq altern) = If () <$> resolveTypes cond <*> resolveTypes conseq <*> traverse resolveTypes altern
   resolveTypes (While lb cond body) = While lb <$> resolveTypes cond <*> resolveTypes body
   resolveTypes (DoWhile lb body cond) = DoWhile lb <$> resolveTypes body <*> resolveTypes cond
-  resolveTypes (For lb ini cond post body) = For lb <$> resolveTypes ini <*> (resolveTypes <$?> cond) <*> (resolveTypes <$?> post) <*> resolveTypes body
+  resolveTypes (For lb ini cond post body) = For lb <$> resolveTypes ini <*> traverse resolveTypes cond <*> traverse resolveTypes post <*> resolveTypes body
   resolveTypes (Switch lb expr body) = Switch lb <$> resolveTypes expr <*> resolveTypes body
   resolveTypes (Return () expr) = Return () <$> resolveTypes expr
   resolveTypes (Goto () label) = pure $ Goto () label
@@ -674,7 +680,7 @@ instance TypeChecker UnlabeledStatement where
 instance TypeChecker ForInit where
   resolveTypes :: ForInit SwitchResolvingPhase -> SemanticAnalyzerMonad (ForInit TypeCheckingPhase)
   resolveTypes (InitDecl decl) = InitDecl <$> resolveTypes decl
-  resolveTypes (InitExp expr)  = InitExp <$> (resolveTypes <$?> expr)
+  resolveTypes (InitExp expr)  = InitExp <$> traverse resolveTypes expr
 
 instance TypeChecker Label where
   resolveTypes :: Label SwitchResolvingPhase -> SemanticAnalyzerMonad (Label TypeCheckingPhase)
@@ -686,41 +692,36 @@ instance TypeChecker Exp where
   resolveTypes :: Exp SwitchResolvingPhase -> SemanticAnalyzerMonad (Exp TypeCheckingPhase)
   resolveTypes (Constant () cons) = pure $ Constant (getConstType cons) cons
   resolveTypes (Unary () op expr) = resolveTypes expr >>= \expr' -> pure $ Unary (getExpType expr') op expr'
-  resolveTypes (Var () var) =
-    do
-      symbolTypes <- gets envSymbolTypes
-      let varType = symbolTypes ! var
-      when (varType /= Int) $ throwError FunctionUsedAsVariable
-      pure $ Var varType var
-  resolveTypes (Binary () op expr1 expr2) =
-    do
-      expr1' <- resolveTypes expr1
-      expr2' <- resolveTypes expr2
-      when (getExpType expr1' /= getExpType expr2') $ throwError IncompatibleTypes
-      pure $ Binary (getExpType expr1') op expr1' expr2'
-  resolveTypes (Assignment () lhs op rhs) =
-    do
-      lhs' <- resolveTypes lhs
-      rhs' <- resolveTypes rhs
-      when (getExpType lhs' /= getExpType rhs') $ throwError IncompatibleTypes
-      pure $ Assignment (getExpType lhs') lhs' op rhs'
-  resolveTypes (Conditional () cond conseq altern) =
-    do
-      cond' <- resolveTypes cond
-      when (getExpType cond' /= Int) $ throwError IncompatibleTypes
+  resolveTypes (Var () var) = do
+    symbolTypes <- gets envSymbolTypes
+    let varType = symbolTypes ! var
+    when (varType /= Int) $ throwError FunctionUsedAsVariable
+    pure $ Var varType var
+  resolveTypes (Binary () op expr1 expr2) = do
+    expr1' <- resolveTypes expr1
+    expr2' <- resolveTypes expr2
+    when (getExpType expr1' /= getExpType expr2') $ throwError IncompatibleTypes
+    pure $ Binary (getExpType expr1') op expr1' expr2'
+  resolveTypes (Assignment () lhs op rhs) = do
+    lhs' <- resolveTypes lhs
+    rhs' <- resolveTypes rhs
+    when (getExpType lhs' /= getExpType rhs') $ throwError IncompatibleTypes
+    pure $ Assignment (getExpType lhs') lhs' op rhs'
+  resolveTypes (Conditional () cond conseq altern) = do
+    cond' <- resolveTypes cond
+    when (getExpType cond' /= Int) $ throwError IncompatibleTypes
 
-      conseq' <- resolveTypes conseq
-      altern' <- resolveTypes altern
-      when (getExpType conseq' /= getExpType altern') $ throwError IncompatibleTypes
+    conseq' <- resolveTypes conseq
+    altern' <- resolveTypes altern
+    when (getExpType conseq' /= getExpType altern') $ throwError IncompatibleTypes
 
-      pure $ Conditional (getExpType conseq') cond' conseq' altern'
-  resolveTypes (FunctionCall () name args) =
-    do
-      symbolTypes <- gets envSymbolTypes
-      (paramsT, retT) <- case M.lookup name symbolTypes of
-        Just (Fun ps r) -> pure (ps, r)
-        _               -> throwError VariableUsedAsFunction
-      args' <- mapM resolveTypes args
-      let argsT = map getExpType args'
-      when (paramsT /= argsT) $ throwError IncompatibleTypes
-      pure $ FunctionCall retT name args'
+    pure $ Conditional (getExpType conseq') cond' conseq' altern'
+  resolveTypes (FunctionCall () name args) = do
+    symbolTypes <- gets envSymbolTypes
+    (paramsT, retT) <- case M.lookup name symbolTypes of
+      Just (Fun ps r) -> pure (ps, r)
+      _               -> throwError VariableUsedAsFunction
+    args' <- mapM resolveTypes args
+    let argsT = map getExpType args'
+    when (paramsT /= argsT) $ throwError IncompatibleTypes
+    pure $ FunctionCall retT name args'
