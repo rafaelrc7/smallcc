@@ -85,6 +85,8 @@ data Keyword
   | Switch
   | Case
   | Default
+  | Static
+  | Extern
   deriving (Show, Eq)
 
 tokenType :: Token -> TokenType
@@ -105,6 +107,8 @@ scanKeyword "continue" = Just Continue
 scanKeyword "switch"   = Just Switch
 scanKeyword "case"     = Just Case
 scanKeyword "default"  = Just Default
+scanKeyword "static"   = Just Static
+scanKeyword "extern"   = Just Extern
 scanKeyword _          = Nothing
 
 instance PrettyPrinter TokenType where
@@ -171,3 +175,5 @@ instance PrettyPrinter Keyword where
   pretty Switch   = "switch"
   pretty Case     = "case"
   pretty Default  = "default"
+  pretty Static   = "static"
+  pretty Extern   = "extern"
