@@ -1,3 +1,4 @@
+{-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE InstanceSigs      #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -26,6 +27,11 @@ instance PrettyPrinter Char where
   pretty :: Char -> Text
   pretty = pack . show
 
+instance PrettyPrinter a => PrettyPrinter (Maybe a) where
+  pretty :: PrettyPrinter a => Maybe a -> Text
+  pretty Nothing  = T.empty
+  pretty (Just p) = pretty p
+
 identLines :: Text -> Text
 identLines = T.unlines . map (T.cons '\t') . T.lines
 
@@ -33,3 +39,12 @@ padLeft :: Int -> Text -> Text
 padLeft size = T.unlines . map (T.append pad) . T.lines
   where
     pad = T.replicate size " "
+
+appendWith :: Text -> Text -> Text -> Text
+appendWith t ta tb
+  | T.null ta = tb
+  | T.null tb = ta
+  | otherwise = ta <> t <> tb
+
+(<+>) :: Text -> Text -> Text
+(<+>) = appendWith " "
