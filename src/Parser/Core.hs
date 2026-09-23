@@ -70,7 +70,7 @@ consumeToken = peekToken >>= \case
   Nothing -> throwError (unexpectedEOF "<token>")
   Just token -> do
     modify' $ \parserState -> parserState
-      { parserTokens = tail (parserTokens parserState),
+      { parserTokens = drop 1 (parserTokens parserState),
         parserCursor = parserCursor parserState + 1,
         parserLastSpan = Just (tokenSpan token)
       }

@@ -23,7 +23,7 @@
         let
           # GHC version, change to `pkgs.haskell.packages.ghcXYZ`
           # Available version list can be querried with `nix-env -f "<nixpkgs>" -qaP -A haskell.compiler`
-          haskellPackages = pkgs.haskellPackages;
+          haskellPackages = pkgs.haskell.packages.ghc910;
         in
         {
           packages = rec {
