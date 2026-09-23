@@ -16,6 +16,8 @@ import qualified Data.Text.Read       as T
 import           Lexer.Error          (LexerError (..), LexerErrorType (..))
 import           Lexer.Token          (Lexeme, Token (..), TokenType (..),
                                        scanKeyword)
+import qualified Language.C.Name
+import           Language.C.Source      (sourceColumn)
 import           Location
 
 type Buffer = L.Text
@@ -129,7 +131,9 @@ setBufferName' buffName = modify (\(LexerState (RemainingBuffer buff loc) lexe) 
 
 scanLineMarker :: LexerMonad ()
 scanLineMarker = do
-  (LexerState (RemainingBuffer _ (Location _ c _)) _) <- get
+  lexerState <- get
+  let LexerState (RemainingBuffer _ position) _ = lexerState
+      c = sourceColumn position
   expect '#'
   when (c /= 1) $ void scanUnknownToken
   expect ' '
@@ -239,7 +243,7 @@ scanIdentifier =
       get >>= \(LexerState _ (CurrentLexeme l _)) ->
         case scanKeyword l of
           Just kw -> ret $ Keyword kw
-          Nothing -> ret $ Identifier l
+          Nothing -> ret $ Identifier (Language.C.Name.Identifier l)
 
 scanCompoundToken :: [(String, TokenType)] -> LexerMonad Token
 scanCompoundToken [] = err MalformedToken

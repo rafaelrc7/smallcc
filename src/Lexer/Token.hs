@@ -3,13 +3,14 @@
 
 module Lexer.Token where
 
-import           Data.Text (Text)
-import           Location
-import           Pretty    (PrettyPrinter (..))
+import           Data.Text         (Text)
+import qualified Data.Text         as T
+import qualified Language.C.Name   as Name
+import           Language.C.Source (SourceSpan (..), advancePosition)
+import           Location          (Locatable (..), Location)
+import           Pretty            (PrettyPrinter (..))
 
 type Lexeme = Text
-
-type Identifier = Text
 
 data Token = Token TokenType Lexeme Location
   deriving (Show, Eq)
@@ -24,8 +25,8 @@ instance Locatable Token where
 
 data TokenType
   = Keyword Keyword
-  | Identifier Identifier
-  | Constant Int
+  | Identifier Name.Identifier
+  | Constant Integer
   | String Text
   | OpenParens
   | CloseParens
@@ -92,7 +93,10 @@ data Keyword
 tokenType :: Token -> TokenType
 tokenType (Token t _ _) = t
 
-scanKeyword :: Identifier -> Maybe Keyword
+tokenSpan :: Token -> SourceSpan
+tokenSpan (Token _ lexeme start) = SourceSpan start (advancePosition lexeme start)
+
+scanKeyword :: Text -> Maybe Keyword
 scanKeyword "int"      = Just Int
 scanKeyword "void"     = Just Void
 scanKeyword "return"   = Just Return
@@ -115,7 +119,7 @@ instance PrettyPrinter TokenType where
   pretty :: TokenType -> Text
   pretty (Keyword i)         = pretty i
   pretty (Identifier i)      = pretty i
-  pretty (Constant i)        = pretty i
+  pretty (Constant i)        = T.pack (show i)
   pretty (String s)          = "\"" <> s <> "\""
   pretty OpenParens          = "("
   pretty CloseParens         = ")"

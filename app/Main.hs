@@ -78,7 +78,7 @@ main = do
   -- Semantic Analyzer
   semanticAnalyserResult <- case semanticAnalyze ast of
     Left err -> do
-      print err
+      putError err
       exitFailure
     Right semanticAnalyserResult -> do
       when (targetStage == S.CompilerMode S.SemanticAnalyzerMode) $
@@ -91,7 +91,9 @@ main = do
   let ast' = semanticProgram semanticAnalyserResult
 
   -- Tacky generator
-  let (tackyAst, symbols') = translateTacky symbols ast'
+  let tackyResult = translateTacky symbols ast'
+  let tackyAst = tackyProgram tackyResult
+  let symbols' = tackySymbols tackyResult
   when (targetStage == S.CompilerMode S.TackyMode) $
     do
       print tackyAst

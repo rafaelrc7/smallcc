@@ -64,6 +64,12 @@ library
     AssemblyEmitter
     AssemblyGenerator
     Error
+    Language.C.Annotation
+    Language.C.Constant
+    Language.C.Name
+    Language.C.Source
+    Language.C.Syntax
+    Language.C.Type
     Lexer
     Location
     Parser
@@ -75,18 +81,35 @@ library
   other-modules:
     AssemblyEmitter.AST
     AssemblyGenerator.AST
+    Assembly.Allocate
+    Assembly.Emit
+    Assembly.Fixup
+    Assembly.Generate
+    Assembly.IR
     Lexer.Error
     Lexer.Scanner
     Lexer.Token
     Parser.AST
-    Parser.AST.Traversal
     Parser.Error
+    Parser.Core
+    Parser.Expression
+    Parser.Grammar
     Parser.Phase
     Parser.ParserMonad
+    Parser.Specifier
     SemanticAnalyzer.Error
     SemanticAnalyzer.Phase
-    SemanticAnalyzer.SemanticAnalyzerMonad
+    Semantic.ConstantEvaluation
+    Semantic.ControlFlowResolution
+    Semantic.GotoResolution
+    Semantic.IdentifierResolution
+    Semantic.Pipeline
+    Semantic.Symbol
+    Semantic.SwitchResolution
+    Semantic.TypeChecking
     Tacky.AST
+    Tacky.IR
+    Tacky.Lower
 
   -- LANGUAGE extensions used by modules in this package.
   -- other-extensions:

@@ -1,10 +1,17 @@
-module Tacky where
+{-# LANGUAGE FlexibleContexts #-}
 
-import qualified Parser.AST                             as P
-import           SemanticAnalyzer.Phase                 (TypeCheckingPhase)
-import           SemanticAnalyzer.SemanticAnalyzerMonad (SymbolTable)
-import           Tacky.AST                              (Program,
-                                                         translateProgram)
+module Tacky
+  ( translateTacky,
+    TackyResult (..),
+    Program,
+  )
+where
 
-translateTacky :: SymbolTable -> P.Program TypeCheckingPhase -> (Program, SymbolTable)
-translateTacky = translateProgram
+import qualified Language.C.Syntax as C
+import Semantic.Symbol (SymbolTable)
+import SemanticAnalyzer.Phase (LowerablePhase)
+import Tacky.IR (Program, TackyResult (..))
+import Tacky.Lower (lowerProgram)
+
+translateTacky :: LowerablePhase p => SymbolTable -> C.Program p -> TackyResult
+translateTacky = lowerProgram

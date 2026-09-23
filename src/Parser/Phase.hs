@@ -1,18 +1,44 @@
 {-# LANGUAGE DataKinds    #-}
+{-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE TypeFamilies #-}
 
 module Parser.Phase (
   ParserPhase,
+  Parsed,
   ParserX,
+  ParsedNode (..),
+  ParsedDeclaration (..),
 )
 where
 
-import           Parser.AST (Exp, ExtensionPoint (AtCaseValue), X)
+import           Language.C.Source (HasSourceSpan (..), SourceSpan)
+import           Language.C.Type   (CType)
+import           Parser.AST        (Exp, ExtensionPoint (..), X)
 
-data ParserPhase
+data Parsed
 
-type instance X ParserPhase point = ParserX point
+type ParserPhase = Parsed
+
+newtype ParsedNode = ParsedNode { parsedNodeSpan :: SourceSpan }
+  deriving (Show, Eq, Ord)
+
+data ParsedDeclaration = ParsedDeclaration
+  { parsedDeclarationSpan :: SourceSpan,
+    parsedDeclarationType :: CType
+  }
+  deriving (Show, Eq, Ord)
+
+instance HasSourceSpan ParsedNode where
+  getSourceSpan  :: ParsedNode -> SourceSpan
+  getSourceSpan = parsedNodeSpan
+instance HasSourceSpan ParsedDeclaration where
+  getSourceSpan :: ParsedDeclaration -> SourceSpan
+  getSourceSpan = parsedDeclarationSpan
+
+type instance X Parsed point = ParserX point
 
 type family ParserX point where
-  ParserX 'AtCaseValue = Exp ParserPhase
-  ParserX point = ()
+  ParserX 'AtCaseValue = Exp Parsed
+  ParserX 'AtFunDecl = ParsedDeclaration
+  ParserX 'AtVarDecl = ParsedDeclaration
+  ParserX point = ParsedNode

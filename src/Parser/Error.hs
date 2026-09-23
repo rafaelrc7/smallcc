@@ -1,74 +1,87 @@
-{-# LANGUAGE InstanceSigs      #-}
-{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE FlexibleInstances    #-}
+{-# LANGUAGE InstanceSigs         #-}
+{-# LANGUAGE OverloadedStrings    #-}
+{-# LANGUAGE TypeSynonymInstances #-}
 
 module Parser.Error
-  ( ParserError (..),
+  ( ParserError,
+    ParserErrorKind (..),
     expectedEOF,
     unexpectedEOF,
     unexpectedToken,
+    parserDiagnostic,
   )
 where
 
-import           Data.Set    (Set)
-import qualified Data.Set    as S
-import           Data.Text   (Text)
-import qualified Data.Text   as T
-import           Error       (Error)
-import           Lexer.Token (Token (..))
-import           Location    (Locatable (..), Location)
-import           Pretty      (PrettyPrinter (..))
+import           Data.Set          (Set)
+import qualified Data.Set          as Set
+import           Data.Text         (Text)
+import qualified Data.Text         as Text
+import           Error             (Error)
+import           Language.C.Source (Diagnostic (..), SourceSpan, spanStart)
+import           Lexer.Token       (Token (..), tokenSpan)
+import           Pretty            (PrettyPrinter (..))
 
-data ParserError
+data ParserErrorKind
   = UnexpectedToken (Set Text) (Maybe Token)
   | MissingTypeSpecifier
   | InvalidTypeSpecifier
   | InvalidStorageClassSpecifier
-  deriving (Show)
+  | IntegerConstantOutOfRange Integer
+  deriving (Show, Eq)
+
+type ParserError = Diagnostic ParserErrorKind
+
+parserDiagnostic :: Maybe SourceSpan -> ParserErrorKind -> ParserError
+parserDiagnostic = Diagnostic
 
 expectedEOF :: Token -> ParserError
-expectedEOF t = UnexpectedToken (S.singleton "EOF") (Just t)
+expectedEOF token = Diagnostic (Just (tokenSpan token)) (UnexpectedToken (Set.singleton "EOF") (Just token))
 
 unexpectedEOF :: Text -> ParserError
-unexpectedEOF e = UnexpectedToken (S.singleton e) Nothing
+unexpectedEOF expected = Diagnostic Nothing (UnexpectedToken (Set.singleton expected) Nothing)
 
 unexpectedToken :: Text -> Token -> ParserError
-unexpectedToken e t = UnexpectedToken (S.singleton e) (Just t)
-
-instance Locatable ParserError where
-  locate :: ParserError -> Maybe Location
-  locate (UnexpectedToken _ (Just (Token _ _ loc))) = Just loc
-  locate (UnexpectedToken _ Nothing)                = Nothing
-  locate MissingTypeSpecifier                       = Nothing
-  locate InvalidTypeSpecifier                       = Nothing
-  locate InvalidStorageClassSpecifier               = Nothing
+unexpectedToken expected token = Diagnostic (Just (tokenSpan token)) (UnexpectedToken (Set.singleton expected) (Just token))
 
 instance PrettyPrinter ParserError where
   pretty :: ParserError -> Text
-  pretty (UnexpectedToken e (Just (Token g _ _))) = "Expected " <> printExpectedSet e <> " but got a '" <> pretty g <> "'"
-  pretty (UnexpectedToken e Nothing) = "Expected " <> printExpectedSet e <> " but reached EOF"
-  pretty MissingTypeSpecifier                       = "Missing type specifier"
-  pretty InvalidTypeSpecifier                       = "Invalid type specifier"
-  pretty InvalidStorageClassSpecifier               = "invalid storage class specifier"
+  pretty (Diagnostic _ kind) = prettyKind kind
+
+prettyKind :: ParserErrorKind -> Text
+prettyKind (UnexpectedToken expected (Just (Token actual _ _))) =
+  "Expected " <> printExpectedSet expected <> " but got a '" <> pretty actual <> "'"
+prettyKind (UnexpectedToken expected Nothing) = "Expected " <> printExpectedSet expected <> " but reached EOF"
+prettyKind MissingTypeSpecifier = "Missing type specifier"
+prettyKind InvalidTypeSpecifier = "Invalid type specifier"
+prettyKind InvalidStorageClassSpecifier = "Invalid storage class specifier"
+prettyKind (IntegerConstantOutOfRange value) = "Integer constant is out of range for int: " <> Text.pack (show value)
 
 printExpectedSet :: Set Text -> Text
-printExpectedSet ex
-  | S.null ex = "token 'EOF'"
-  | S.size ex == 1 = "token '" <> S.elemAt 0 ex <> "'"
-  | otherwise = "one of tokens [" <> T.intercalate ", " (map (\t -> T.cons '\'' $ T.snoc t '\'') $ S.elems ex) <> "]"
+printExpectedSet expected
+  | Set.null expected = "token 'EOF'"
+  | Set.size expected == 1 = "token '" <> Set.elemAt 0 expected <> "'"
+  | otherwise = "one of tokens [" <> Text.intercalate ", " (map quote (Set.elems expected)) <> "]"
+  where quote value = "'" <> value <> "'"
 
--- TODO: Need to fix this error system
 instance Semigroup ParserError where
   (<>) :: ParserError -> ParserError -> ParserError
-  UnexpectedToken e1 t1 <> UnexpectedToken e2 t2
-    | t1 == t2 = UnexpectedToken (S.union e1 e2) t1
-    | e1 < e2 = UnexpectedToken e2 t2 -- Use the furtherst error
-    | otherwise = UnexpectedToken e1 t1
-  err@(UnexpectedToken _ _) <> _ = err
-  _ <> err@(UnexpectedToken _ _) = err
-  _ <> err2 = err2
+  left@(Diagnostic leftSpan leftKind) <> right@(Diagnostic rightSpan rightKind) =
+    case comparePosition leftSpan rightSpan of
+      LT -> right
+      GT -> left
+      EQ -> Diagnostic leftSpan (mergeKind leftKind rightKind)
+    where
+      comparePosition Nothing Nothing   = EQ
+      comparePosition Nothing (Just _)  = LT
+      comparePosition (Just _) Nothing  = GT
+      comparePosition (Just a) (Just b) = compare (spanStart a) (spanStart b)
+
+      mergeKind (UnexpectedToken a token) (UnexpectedToken b _) = UnexpectedToken (Set.union a b) token
+      mergeKind first _ = first
 
 instance Monoid ParserError where
-  mempty :: ParserError
-  mempty = UnexpectedToken S.empty Nothing
+  mempty  :: ParserError
+  mempty = Diagnostic Nothing (UnexpectedToken Set.empty Nothing)
 
 instance Error ParserError

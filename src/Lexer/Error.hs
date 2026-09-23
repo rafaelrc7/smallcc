@@ -6,8 +6,8 @@ module Lexer.Error where
 
 import           Data.Text   (Text, pack)
 import           Error       (Error)
-import           Lexer.Token
-import           Location
+import           Lexer.Token (Lexeme)
+import           Location    (Locatable (..), Location)
 import           Pretty      (PrettyPrinter (..))
 
 data LexerError = LexerError LexerErrorType Lexeme Location

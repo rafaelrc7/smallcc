@@ -19,9 +19,10 @@ fromFile :: FilePath -> IO Buffer
 fromFile = L.readFile
 
 scanUntilEOF :: Text -> Buffer -> Either LexerError [Token]
-scanUntilEOF bufferName buffer = evalState (runExceptT scanUntilEOF') $ LexerState (RemainingBuffer buffer loc) (CurrentLexeme T.empty loc)
+scanUntilEOF bufferName buffer =
+  evalState (runExceptT scanUntilEOF') $ LexerState (RemainingBuffer buffer startingLoc) (CurrentLexeme T.empty startingLoc)
   where
-    loc = Location 1 1 (Just bufferName)
+    startingLoc = Location 1 1 (Just bufferName)
     scanUntilEOF' :: LexerMonad [Token]
     scanUntilEOF' = handleError handler $ (:) <$> nextToken <*> scanUntilEOF'
       where

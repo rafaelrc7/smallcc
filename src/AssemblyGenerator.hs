@@ -1,8 +1,10 @@
 module AssemblyGenerator where
 
+import           Assembly.Allocate (allocate)
+import           Assembly.Fixup (fixup)
+import           Assembly.Generate (generate)
 import           AssemblyGenerator.AST
-import           SemanticAnalyzer.SemanticAnalyzerMonad (SymbolTable)
-import qualified Tacky.AST                              as T
+import qualified Tacky.IR as T
 
-translate :: SymbolTable -> T.Program -> Program
-translate = translateProgram
+translate :: T.SymbolTable -> T.Program -> Program
+translate symbols = fixup . allocate symbols . generate symbols

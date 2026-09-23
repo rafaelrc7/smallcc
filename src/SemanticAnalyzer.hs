@@ -1,18 +1,11 @@
 module SemanticAnalyzer where
 
-import           Control.Monad.Except                   (runExcept)
-import           Control.Monad.State                    (StateT (runStateT))
-import           Parser.AST                             (Program)
-import           Parser.Phase                           (ParserPhase)
-import           SemanticAnalyzer.Error                 (SemanticError)
-import           SemanticAnalyzer.Phase                 (TypeCheckingPhase)
-import           SemanticAnalyzer.SemanticAnalyzerMonad (Environment (envSymbols),
-                                                         IdentifierResolver (..),
-                                                         LabelResolver (..),
-                                                         SwitchResolver (..),
-                                                         SymbolTable,
-                                                         TypeChecker (resolveTypes),
-                                                         emptyEnvironment)
+import           Parser.AST              (Program)
+import           Parser.Phase            (ParserPhase)
+import           Semantic.Pipeline       (TypeCheckResult (..), analyze)
+import           Semantic.Symbol         (SymbolTable)
+import           SemanticAnalyzer.Error  (SemanticError)
+import           SemanticAnalyzer.Phase  (TypeCheckingPhase)
 
 data SemanticResult = SemanticResult
   { semanticProgram :: Program TypeCheckingPhase,
@@ -20,7 +13,6 @@ data SemanticResult = SemanticResult
   }
 
 semanticAnalyze :: Program ParserPhase -> Either SemanticError SemanticResult
-semanticAnalyze prog = runExcept $ do
-  (prog', env) <-
-    runStateT (resolveIdentifiers prog >>= resolveLabelDeclaration >>= resolveLabelReference >>= resolveSwitch >>= resolveTypes) emptyEnvironment
-  return $ SemanticResult prog' (envSymbols env)
+semanticAnalyze program = do
+  result <- analyze program
+  pure (SemanticResult (typedProgram result) (symbolTable result))
