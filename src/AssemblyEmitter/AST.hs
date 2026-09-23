@@ -1,11 +1,14 @@
 {-# LANGUAGE InstanceSigs      #-}
+{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module AssemblyEmitter.AST where
 
 import           AssemblyGenerator.AST
+import           Control.Monad         (when)
 import           Control.Monad.Reader  (MonadReader (ask, local), ReaderT)
 import           Control.Monad.Writer  (Writer, tell)
+import           Data.Maybe            (mapMaybe)
 import           Data.Set              (Set)
 import qualified Data.Set              as S
 import           Data.Text             (Text)
@@ -23,33 +26,50 @@ class AssemblyEmitter a where
 
 instance AssemblyEmitter Program where
   emit :: Program -> AssemblyEmissionMonad ()
-  emit (Program functions) =
-    local (const functionSet) $ mapM_ (\f -> emit f >> tell "\n\n") functions >> tell ".section .note.GNU-stack,\"\",@progbits\n\n"
+  emit (Program topLevel) =
+    local (const functionSet) $ do
+      mapM_ (\f -> emit f >> tell "\n\n") topLevel
+      tell ".section .note.GNU-stack,\"\",@progbits\n\n"
     where
-      functionSet = S.fromList $ map (\(Function name _) -> name) functions
+      functionSet = S.fromList $ mapMaybe
+        (\case
+          (Function name _ _) -> Just name
+          _                   -> Nothing
+        )
+        topLevel
 
-instance AssemblyEmitter FunctionDefinition where
-  emit :: FunctionDefinition -> AssemblyEmissionMonad ()
-  emit (Function name instructions) =
-    do
-      tell $
-        ".globl "
-          <> name
-          <> "\n"
-          <> name
-          <> ":\n"
-          <> "pushq %rbp\n"
-          <> "movq %rsp, %rbp\n"
-      mapM_ (\i -> emit i >> tell "\n") instructions
+instance AssemblyEmitter TopLevel where
+  emit :: TopLevel -> AssemblyEmissionMonad ()
+  emit (Function name global instructions) = do
+    when global . tell $ ".globl " <> name <> "\n"
+    tell $
+        ".text\n"
+        <> name <> ":\n"
+        <> "pushq %rbp\n"
+        <> "movq %rsp, %rbp\n"
+    mapM_ (\i -> emit i >> tell "\n") instructions
+
+  emit (StaticVariable name global 0) = do
+    when global . tell $ ".globl " <> name <> "\n"
+    tell $
+      ".bss\n"
+        <> ".balign 4\n"
+        <> name <> ": .zero 4\n"
+
+  emit (StaticVariable name global ini) = do
+    when global . tell $ ".globl " <> name <> "\n"
+    tell $
+      ".data\n"
+        <> ".balign 4\n"
+        <> name <> ": .long " <> T.pack (show ini) <> "\n"
 
 instance AssemblyEmitter Instruction where
   emit :: Instruction -> AssemblyEmissionMonad ()
   emit Mov {movSrc = src, movDst = dst} = tell "movl " >> emit src >> tell ", " >> emit dst
-  emit Ret =
-    tell
-      "movq %rbp, %rsp\n\
-      \popq %rbp\n\
-      \ret"
+  emit Ret = tell
+    "movq %rbp, %rsp\n\
+    \popq %rbp\n\
+    \ret"
   emit Unary {unaryOperand = operand, unaryOp = op} = emit op >> tell " " >> emit operand
   emit Binary {binaryOperands = (Reg reg, op2), binaryOp = op@ShiftLeft} = emit op >> tell " " >> tell (emitReg B1 reg) >> tell ", " >> emit op2
   emit Binary {binaryOperands = (Reg reg, op2), binaryOp = op@ShiftRight} = emit op >> tell " " >> tell (emitReg B1 reg) >> tell ", " >> emit op2
@@ -66,18 +86,18 @@ instance AssemblyEmitter Instruction where
   emit (Label label) = tell $ ".L" <> label <> ":"
   emit (Push (Reg reg)) = tell $ "pushq " <> emitReg B8 reg
   emit (Push operand) = tell "pushq " >> emit operand
-  emit (Call label) =
-    do
-      functionsSet <- ask
-      let suffix = if S.member label functionsSet then "" else "@PLT"
-      tell $ "call " <> label <> suffix
+  emit (Call label) = do
+    functionsSet <- ask
+    let suffix = if S.member label functionsSet then "" else "@PLT"
+    tell $ "call " <> label <> suffix
 
 instance AssemblyEmitter Operand where
   emit :: Operand -> AssemblyEmissionMonad ()
   emit (Reg reg)      = emit reg
   emit (Stack offset) = tell $ T.pack (show offset) <> "(%rbp)"
   emit (Imm v)        = tell $ literal v
-  emit (Pseudo _)     = pure ()
+  emit (Data name)    = tell $ name <> "(%rip)"
+  emit (Pseudo _)     = error "Pseudo register reached code emission"
 
 instance AssemblyEmitter Conditional where
   emit :: Conditional -> AssemblyEmissionMonad ()

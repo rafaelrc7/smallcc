@@ -1,7 +1,8 @@
 module AssemblyGenerator where
 
 import           AssemblyGenerator.AST
-import qualified Tacky.AST             as T
+import           SemanticAnalyzer.SemanticAnalyzerMonad (SymbolTable)
+import qualified Tacky.AST                              as T
 
-translate :: T.Program -> Program
+translate :: SymbolTable -> T.Program -> Program
 translate = translateProgram

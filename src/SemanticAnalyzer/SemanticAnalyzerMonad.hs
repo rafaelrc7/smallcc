@@ -13,8 +13,6 @@ import           Data.Bits              (Bits (complement), shiftL, shiftR, xor,
 import           Data.Map               (Map, (!))
 import qualified Data.Map               as M
 import           Data.Maybe             (fromMaybe, isJust, isNothing)
-import           Data.Set               (Set)
-import qualified Data.Set               as S
 import qualified Data.Text              as T
 import           Numeric.Natural        (Natural)
 import           Parser.AST             (BinaryOperator (..), Block (..),
@@ -23,7 +21,8 @@ import           Parser.AST             (BinaryOperator (..), Block (..),
                                          ForInit (..),
                                          FunctionDeclaration (FunctionDeclaration),
                                          Identifier, Label (..), Program (..),
-                                         Statement (..), StorageClass (Extern),
+                                         Statement (..),
+                                         StorageClass (Extern, Static),
                                          UnaryOperator (..),
                                          UnlabeledStatement (..),
                                          VarDeclaration (VarDeclaration))
@@ -39,6 +38,29 @@ data EnclosingLabel
   = LLoop Identifier
   | LSwitch Identifier
 
+type SymbolTable = Map Identifier Symbol
+
+data Symbol = Symbol
+  { symbolType  :: Typ,
+    symbolAttrs :: IdentifierAttrs
+  }
+
+data IdentifierAttrs
+  = FunctionAttrs
+      { isDefined :: Bool,
+        isGlobal  :: Bool
+      }
+  | StaticAttrs
+      { initialValue :: InitialValue,
+        isGlobal     :: Bool
+      }
+  | LocalAttrs
+
+data InitialValue
+  = Initial Constant
+  | Tentative
+  | NoInitializer
+
 data Environment = Environment
   { envFunctionName      :: Maybe Identifier,
     envIdentifierCounter :: Natural,
@@ -47,8 +69,7 @@ data Environment = Environment
     envLabelEnv          :: Map Identifier Identifier,
     envEnclosingLabels   :: [EnclosingLabel],
     envSwitchLabels      :: Maybe (Map SwitchLabel Identifier),
-    envSymbolTypes       :: Map Identifier Typ,
-    envDefinedFunctions  :: Set Identifier
+    envSymbols           :: SymbolTable
   }
 
 emptyEnvironment :: Environment
@@ -61,8 +82,7 @@ emptyEnvironment =
       envLabelEnv = M.empty,
       envEnclosingLabels = [],
       envSwitchLabels = Nothing,
-      envSymbolTypes = M.empty,
-      envDefinedFunctions = S.empty
+      envSymbols = M.empty
     }
 
 type SemanticAnalyzerMonad a = StateT Environment (Except SemanticError) a
@@ -275,10 +295,10 @@ getExpType (FunctionCall typ _ _)  = typ
 getConstType :: Constant -> Typ
 getConstType (CInt _) = Int
 
-addSymbolType :: Identifier -> Typ -> SemanticAnalyzerMonad ()
-addSymbolType name typ = do
-  symbolTypes <- gets envSymbolTypes
-  modify (\env -> env {envSymbolTypes = M.insert name typ symbolTypes})
+addSymbolType :: Typ -> IdentifierAttrs -> Identifier -> SemanticAnalyzerMonad ()
+addSymbolType typ attrs name = do
+  symbolTypes <- gets envSymbols
+  modify (\env -> env {envSymbols = M.insert name (Symbol { symbolType = typ, symbolAttrs = attrs  }) symbolTypes})
 
 class IdentifierResolver a where
   resolveIdentifiers :: a ParserPhase -> SemanticAnalyzerMonad (a IdentifierResolutionPhase)
@@ -598,51 +618,127 @@ instance SwitchResolver Exp where
   resolveSwitch :: Exp LabelResolvingPhase -> SemanticAnalyzerMonad (Exp SwitchResolvingPhase)
   resolveSwitch = pure . rephaseUnitExpression
 
+typecheckLocalFunctionDecl :: FunctionDeclaration SwitchResolvingPhase -> SemanticAnalyzerMonad (FunctionDeclaration TypeCheckingPhase)
+typecheckLocalFunctionDecl decl@(FunctionDeclaration _ _ _ _ storageClass) = do
+  when (storageClass == Just Static) $ throwError IncompatibleTypes
+  resolveTypes decl
+
+typecheckLocalVariableDecl :: VarDeclaration SwitchResolvingPhase -> SemanticAnalyzerMonad (VarDeclaration TypeCheckingPhase)
+typecheckLocalVariableDecl (VarDeclaration () name initialisation storageClass) = do
+  _ <- case storageClass of
+    Nothing     -> typecheckLocalAutoVariableDecl
+    Just Extern -> typecheckLocalExternVariableDecl
+    Just Static -> typecheckLocalStaticVariableDecl
+
+  initialisation' <- case initialisation of
+    Nothing -> return Nothing
+    Just expr -> do
+      initialisation' <- resolveTypes expr
+      when (Int /= getExpType initialisation') $ throwError IncompatibleTypes
+      return $ Just initialisation'
+
+  return $ VarDeclaration Int name initialisation' storageClass
+  where
+    typecheckLocalAutoVariableDecl :: SemanticAnalyzerMonad ()
+    typecheckLocalAutoVariableDecl = do
+      addSymbolType Int LocalAttrs name
+
+    typecheckLocalExternVariableDecl :: SemanticAnalyzerMonad ()
+    typecheckLocalExternVariableDecl = do
+      when (isJust initialisation) $ throwError IncompatibleTypes
+      symbols <- gets envSymbols
+      case M.lookup  name symbols of
+        Nothing ->
+          addSymbolType Int (StaticAttrs NoInitializer True) name
+        Just (Symbol {symbolType = oldType, symbolAttrs = _}) ->
+          when (oldType /= Int) $ throwError IncompatibleTypes
+
+    typecheckLocalStaticVariableDecl :: SemanticAnalyzerMonad ()
+    typecheckLocalStaticVariableDecl = do
+      initial <- case initialisation of
+        Nothing   -> return . Initial $ CInt 0
+        Just expr -> Initial <$> collapseConstantExp expr
+      addSymbolType Int (StaticAttrs initial False) name
+
+
+typecheckFileScopeVariableDecl :: VarDeclaration SwitchResolvingPhase -> SemanticAnalyzerMonad (VarDeclaration TypeCheckingPhase)
+typecheckFileScopeVariableDecl (VarDeclaration () name initialisation storageClass) = do
+  newInitialValue <- getNewValue
+  symbols <- gets envSymbols
+  (global, finalInitialValue) <- case M.lookup name symbols of
+    Nothing -> return (storageClass /= Just Static, newInitialValue)
+    Just (Symbol { symbolType = typ', symbolAttrs = StaticAttrs oldInitialvalue oldIsGlobal }) -> do
+      when (typ' /= Int) $ throwError IncompatibleTypes
+      global <-
+        if storageClass == Just Extern then
+          return oldIsGlobal
+        else do
+          when ((storageClass /= Just Static) /= oldIsGlobal) $ throwError IncompatibleTypes
+          return oldIsGlobal
+      mergedInitialvalues <- mergeInitialValues oldInitialvalue newInitialValue
+      return (global, mergedInitialvalues)
+    Just _ -> throwError IncompatibleTypes
+
+  addSymbolType Int (StaticAttrs finalInitialValue global) name
+
+  initialisation' <- traverse resolveTypes initialisation
+  return $ VarDeclaration Int name initialisation' storageClass
+
+  where
+    getNewValue :: SemanticAnalyzerMonad InitialValue
+    getNewValue = case initialisation of
+      Just expr                       -> Initial <$> collapseConstantExp expr
+      Nothing
+        | storageClass == Just Extern -> return NoInitializer
+        | otherwise                   -> return Tentative
+
+    mergeInitialValues :: InitialValue -> InitialValue -> SemanticAnalyzerMonad InitialValue
+    mergeInitialValues old new =
+      case (old, new) of
+        (Initial _, Initial _)         -> throwError IncompatibleTypes
+        (Initial _, _)                 -> return old
+        (_, Initial _)                 -> return new
+        (Tentative, _)                 -> return Tentative
+        (_, Tentative)                 -> return Tentative
+        (NoInitializer, NoInitializer) -> return NoInitializer
+
+
 instance TypeChecker Program where
   resolveTypes :: Program SwitchResolvingPhase -> SemanticAnalyzerMonad (Program TypeCheckingPhase)
-  resolveTypes (Program func) = Program <$> mapM resolveTypes func
-
-instance TypeChecker Declaration where
-  resolveTypes :: Declaration SwitchResolvingPhase -> SemanticAnalyzerMonad (Declaration TypeCheckingPhase)
-  resolveTypes (FunDecl decl) = FunDecl <$> resolveTypes decl
-  resolveTypes (VarDecl decl) = VarDecl <$> resolveTypes decl
-
-instance TypeChecker VarDeclaration where
-  resolveTypes :: VarDeclaration SwitchResolvingPhase -> SemanticAnalyzerMonad (VarDeclaration TypeCheckingPhase)
-  resolveTypes (VarDeclaration () name initialisation storageClass) = do
-    let varType = Int
-    addSymbolType name varType
-    initialisation' <- case initialisation of
-      Nothing -> return Nothing
-      Just ini' -> do
-        initialisation' <- resolveTypes ini'
-        when (varType /= getExpType initialisation') $ throwError IncompatibleTypes
-        return $ Just initialisation'
-
-    return $ VarDeclaration varType name initialisation' storageClass
+  resolveTypes (Program declarations) =
+    Program <$> mapM resolveFileScopeDeclarationTypes declarations
+    where
+      resolveFileScopeDeclarationTypes :: Declaration SwitchResolvingPhase -> SemanticAnalyzerMonad (Declaration TypeCheckingPhase)
+      resolveFileScopeDeclarationTypes (FunDecl decl) = FunDecl <$> resolveTypes decl
+      resolveFileScopeDeclarationTypes (VarDecl decl) = VarDecl <$> typecheckFileScopeVariableDecl decl
 
 instance TypeChecker FunctionDeclaration where
   resolveTypes :: FunctionDeclaration SwitchResolvingPhase -> SemanticAnalyzerMonad (FunctionDeclaration TypeCheckingPhase)
   resolveTypes (FunctionDeclaration () name params body storageClass) = do
-    -- FunctionDeclaration (Fun (map (const Int) params) Int) name params <$> traverse resolveTypes body
-    symbolTypes <- gets envSymbolTypes
-    definedFunctions <- gets envDefinedFunctions
+    symbols <- gets envSymbols
 
     let funType = Fun (map (const Int) params) Int
     let hasBody = isJust body
 
-    case M.lookup name symbolTypes of
-      Just funType' -> do
-        when (funType' /= funType) $ throwError IncompatibleTypes
-        when (hasBody && S.member name definedFunctions) $ throwError FunctionDefinedMoreThanOnce
-      Nothing -> pure ()
+    (defined, global) <- do
+      case M.lookup name symbols of
+        Just (Symbol { symbolType = oldType, symbolAttrs = FunctionAttrs oldIsDefined oldIsGlobal }) -> do
+          when (oldType /= funType) $ throwError IncompatibleTypes
+          when (oldIsGlobal && storageClass == Just Static) $ throwError IncompatibleTypes
+          when (hasBody && oldIsDefined ) $ throwError FunctionDefinedMoreThanOnce
+          return (oldIsDefined || hasBody, oldIsGlobal)
+        Just _  -> throwError IncompatibleTypes
+        Nothing -> return (hasBody, storageClass /= Just Static)
 
-    modify (\env -> env {envSymbolTypes = M.insert name funType symbolTypes})
+    let symbol = Symbol
+          { symbolType = funType
+          , symbolAttrs = FunctionAttrs { isDefined = defined, isGlobal = global }
+          }
+    modify (\env -> env {envSymbols = M.insert name symbol symbols})
 
     body' <- case body of
       Just b -> do
-        mapM_ (`addSymbolType` Int) params
-        modify (\env -> env {envDefinedFunctions = S.insert name definedFunctions})
+        mapM_ (addSymbolType Int LocalAttrs) params
         Just <$> resolveTypes b
       Nothing -> return Nothing
 
@@ -655,7 +751,11 @@ instance TypeChecker Block where
 instance TypeChecker BlockItem where
   resolveTypes :: BlockItem SwitchResolvingPhase -> SemanticAnalyzerMonad (BlockItem TypeCheckingPhase)
   resolveTypes (BlockStatement stmt)   = BlockStatement <$> resolveTypes stmt
-  resolveTypes (BlockDeclaration decl) = BlockDeclaration <$> resolveTypes decl
+  resolveTypes (BlockDeclaration decl) = BlockDeclaration <$> resolveLocalDeclarationTypes decl
+    where
+      resolveLocalDeclarationTypes :: Declaration SwitchResolvingPhase -> SemanticAnalyzerMonad (Declaration TypeCheckingPhase)
+      resolveLocalDeclarationTypes (FunDecl decl') = FunDecl <$> typecheckLocalFunctionDecl decl'
+      resolveLocalDeclarationTypes (VarDecl decl') = VarDecl <$> typecheckLocalVariableDecl decl'
 
 instance TypeChecker Statement where
   resolveTypes :: Statement SwitchResolvingPhase -> SemanticAnalyzerMonad (Statement TypeCheckingPhase)
@@ -679,8 +779,10 @@ instance TypeChecker UnlabeledStatement where
 
 instance TypeChecker ForInit where
   resolveTypes :: ForInit SwitchResolvingPhase -> SemanticAnalyzerMonad (ForInit TypeCheckingPhase)
-  resolveTypes (InitDecl decl) = InitDecl <$> resolveTypes decl
-  resolveTypes (InitExp expr)  = InitExp <$> traverse resolveTypes expr
+  resolveTypes (InitDecl decl@(VarDeclaration _ _ _ storageClass)) = do
+    when (isJust storageClass) $ throwError IncompatibleTypes
+    InitDecl <$> typecheckLocalVariableDecl decl
+  resolveTypes (InitExp expr) = InitExp <$> traverse resolveTypes expr
 
 instance TypeChecker Label where
   resolveTypes :: Label SwitchResolvingPhase -> SemanticAnalyzerMonad (Label TypeCheckingPhase)
@@ -693,8 +795,8 @@ instance TypeChecker Exp where
   resolveTypes (Constant () cons) = pure $ Constant (getConstType cons) cons
   resolveTypes (Unary () op expr) = resolveTypes expr >>= \expr' -> pure $ Unary (getExpType expr') op expr'
   resolveTypes (Var () var) = do
-    symbolTypes <- gets envSymbolTypes
-    let varType = symbolTypes ! var
+    symbolTypes <- gets envSymbols
+    let varType = symbolType $ symbolTypes ! var
     when (varType /= Int) $ throwError FunctionUsedAsVariable
     pure $ Var varType var
   resolveTypes (Binary () op expr1 expr2) = do
@@ -717,10 +819,10 @@ instance TypeChecker Exp where
 
     pure $ Conditional (getExpType conseq') cond' conseq' altern'
   resolveTypes (FunctionCall () name args) = do
-    symbolTypes <- gets envSymbolTypes
+    symbolTypes <- gets envSymbols
     (paramsT, retT) <- case M.lookup name symbolTypes of
-      Just (Fun ps r) -> pure (ps, r)
-      _               -> throwError VariableUsedAsFunction
+      Just (Symbol {symbolType = Fun ps r}) -> pure (ps, r)
+      _                                     -> throwError VariableUsedAsFunction
     args' <- mapM resolveTypes args
     let argsT = map getExpType args'
     when (paramsT /= argsT) $ throwError IncompatibleTypes

@@ -1,17 +1,30 @@
 module AssemblyGenerator.AST where
 
-import           Data.Map.Strict (Map, (!?))
-import qualified Data.Map.Strict as Map
-import           Data.Text       (Text)
-import           Numeric.Natural (Natural)
-import qualified Tacky.AST       as T
+import           Data.Map                               (Map, (!?))
+import qualified Data.Map                               as M
+import           Data.Text                              (Text)
+import           Numeric.Natural                        (Natural)
+import           SemanticAnalyzer.SemanticAnalyzerMonad (IdentifierAttrs (StaticAttrs),
+                                                         Symbol (Symbol),
+                                                         SymbolTable)
+import qualified Tacky.AST                              as T
 
 type Identifier = Text
 
-newtype Program = Program [FunctionDefinition]
+newtype Program = Program [TopLevel]
   deriving (Show)
 
-data FunctionDefinition = Function Identifier [Instruction]
+data TopLevel
+  = Function
+      { funcName         :: Identifier,
+        funcIsGlobal     :: Bool,
+        funcInstructions :: [Instruction]
+      }
+  | StaticVariable
+      { staticVarName     :: Identifier,
+        staticVarIsGlobal :: Bool,
+        staticVarInit     :: Int
+      }
   deriving (Show)
 
 data Instruction
@@ -62,6 +75,7 @@ data Operand
   | Reg Reg
   | Pseudo Identifier
   | Stack Int
+  | Data Identifier
   deriving (Show)
 
 data Conditional
@@ -85,13 +99,14 @@ data Reg
   | R11
   deriving (Show)
 
-replacePseudoRegisters :: FunctionDefinition -> (FunctionDefinition, Int)
-replacePseudoRegisters function = (function', lastOffsetVarMap varMap''')
+replacePseudoRegisters :: SymbolTable -> TopLevel -> (TopLevel, Int)
+replacePseudoRegisters symbols function = (function', lastOffsetVarMap varMap''')
   where
-    (function', varMap''') = replaceInFunction newVarMap function
+    (function', varMap''') = replaceInTopLevel newVarMap function
 
-    replaceInFunction :: VarMap -> FunctionDefinition -> (FunctionDefinition, VarMap)
-    replaceInFunction varMap (Function name instructions) = (Function name instructions', varMap')
+    replaceInTopLevel :: VarMap -> TopLevel -> (TopLevel, VarMap)
+    replaceInTopLevel varMap var@(StaticVariable {}) = (var, varMap)
+    replaceInTopLevel varMap (Function name isGlobal instructions) = (Function name isGlobal instructions', varMap')
       where
         (instructions', varMap') =
           foldr
@@ -128,54 +143,84 @@ replacePseudoRegisters function = (function', lastOffsetVarMap varMap''')
     replaceInInstruction varMap instruction = (instruction, varMap)
 
     replaceInOperand :: VarMap -> Operand -> (Operand, VarMap)
-    replaceInOperand varMap (Pseudo identifier) = (Stack offset, varMap')
-      where
-        (varMap', offset) = fetchVarMap varMap identifier
+    replaceInOperand varMap (Pseudo identifier) =
+      case symbols !? identifier of
+        Just (Symbol _ (StaticAttrs _ _)) -> (Data identifier, varMap)
+        _                                 -> (Stack offset, varMap')
+      where (varMap', offset) = fetchVarMap varMap identifier
     replaceInOperand varMap operand = (operand, varMap)
 
-fixInstructions :: (FunctionDefinition, Int) -> FunctionDefinition
-fixInstructions (function, lastOffset) = fixFunction function
+fixInstructions :: (TopLevel, Int) -> TopLevel
+fixInstructions (function, lastOffset) = fixTopLevel function
   where
-    fixFunction :: FunctionDefinition -> FunctionDefinition
-    fixFunction (Function name instructions) = Function name instructions'
+    isMemoryOperand :: Operand -> Bool
+    isMemoryOperand (Stack _) = True
+    isMemoryOperand (Data _)  = True
+    isMemoryOperand _         = False
+
+    fixTopLevel :: TopLevel -> TopLevel
+    fixTopLevel var@(StaticVariable {}) = var
+    fixTopLevel (Function name isGlobal instructions) = Function name isGlobal instructions'
       where
         instructions' = AllocateStack (roundToMultipleOf16 lastOffset) : concatMap fixInstruction instructions
 
     fixInstruction :: Instruction -> [Instruction]
-    fixInstruction Mov {movSrc = src@(Stack _), movDst = dst@(Stack _)} =
-      [ Mov {movSrc = src, movDst = Reg R10},
-        Mov {movSrc = Reg R10, movDst = dst}
-      ]
+
+    -- mov from memory to memory is illegal
+    fixInstruction (Mov src dst)
+      | isMemoryOperand src && isMemoryOperand dst =
+          [ Mov src (Reg R10),
+            Mov (Reg R10) dst
+          ]
+
+    -- idiv with immediates is illegal
     fixInstruction (Idiv imm@(Imm _)) =
-      [ Mov {movSrc = imm, movDst = Reg R10},
+      [ Mov  imm (Reg R10),
         Idiv (Reg R10)
       ]
-    fixInstruction Binary {binaryOp = op@Mult, binaryOperands = (operandl, operandr@(Stack _))} =
-      [ Mov {movSrc = operandr, movDst = Reg R11},
-        Binary {binaryOp = op, binaryOperands = (operandl, Reg R11)},
-        Mov {movSrc = Reg R11, movDst = operandr}
-      ]
-    fixInstruction Binary {binaryOp = op@ShiftLeft, binaryOperands = (operandl@(Stack _), operandr)} =
-      [ Mov {movSrc = operandl, movDst = Reg CX},
-        Binary {binaryOp = op, binaryOperands = (Reg CX, operandr)}
-      ]
-    fixInstruction Binary {binaryOp = op@ShiftRight, binaryOperands = (operandl@(Stack _), operandr)} =
-      [ Mov {movSrc = operandl, movDst = Reg CX},
-        Binary {binaryOp = op, binaryOperands = (Reg CX, operandr)}
-      ]
-    fixInstruction Binary {binaryOp = op, binaryOperands = (operandl@(Stack _), operandr@(Stack _))} =
-      [ Mov {movSrc = operandl, movDst = Reg R10},
-        Binary {binaryOp = op, binaryOperands = (Reg R10, operandr)}
-      ]
-    fixInstruction (Cmp op1@(Stack _) op2@(Stack _)) =
-      [ Mov {movSrc = op1, movDst = Reg R10},
-        Cmp (Reg R10) op2
-      ]
+
+    -- imul destination can't be memory
+    fixInstruction (Binary op@Mult (src, dst))
+      | isMemoryOperand dst =
+          [ Mov dst (Reg R11),
+            Binary op (src, Reg R11),
+            Mov (Reg R11) dst
+          ]
+
+    -- shift non-immediate count must be stored in CL
+    fixInstruction (Binary op@ShiftLeft (count, dst))
+      | isMemoryOperand count =
+          [ Mov count (Reg CX),
+            Binary op (Reg CX, dst)
+          ]
+    fixInstruction (Binary op@ShiftRight (count, dst))
+      | isMemoryOperand count =
+          [ Mov count (Reg CX),
+            Binary op (Reg CX, dst)
+          ]
+
+    -- general binary ops can't have two operands as memory
+    fixInstruction (Binary op (src, dst))
+      | isMemoryOperand src && isMemoryOperand dst =
+          [ Mov {movSrc = src, movDst = Reg R10},
+            Binary {binaryOp = op, binaryOperands = (Reg R10, dst)}
+          ]
+
+    -- cmp can't have two operands as memory
+    fixInstruction (Cmp op1 op2)
+      | isMemoryOperand op1 && isMemoryOperand op2 =
+          [ Mov op1 (Reg R10),
+            Cmp (Reg R10) op2
+          ]
+
+    -- cmp second operand can't be an immadiate
     fixInstruction (Cmp op1 op2@(Imm _)) =
-      [ Mov {movSrc = op2, movDst = Reg R11},
+      [ Mov op2 (Reg R11),
         Cmp op1 (Reg R11)
       ]
-    fixInstruction i = [i]
+
+    -- No fix needed
+    fixInstruction instruction = [instruction]
 
 type VarMap = (Map Identifier Int, Int)
 
@@ -183,7 +228,7 @@ varSize :: Int
 varSize = 4
 
 newVarMap :: VarMap
-newVarMap = (Map.empty, 0)
+newVarMap = (M.empty, 0)
 
 lastOffsetVarMap :: VarMap -> Int
 lastOffsetVarMap = abs . snd
@@ -194,20 +239,21 @@ fetchVarMap vm@(varMap, lastOffset) identifier = case varMap !? identifier of
   Nothing     -> ((varMap', newOffset), newOffset)
   where
     newOffset = lastOffset - varSize
-    varMap' = Map.insert identifier newOffset varMap
+    varMap' = M.insert identifier newOffset varMap
 
-translateProgram :: T.Program -> Program
-translateProgram (T.Program functions) = Program $ map (fixInstructions . replacePseudoRegisters . translateFunctionDefinition) functions
+translateProgram :: SymbolTable -> T.Program -> Program
+translateProgram symbols (T.Program topLevel) = Program $ map (fixInstructions . replacePseudoRegisters symbols . translateTopLevel) topLevel
 
-translateFunctionDefinition :: T.FunctionDefinition -> FunctionDefinition
-translateFunctionDefinition (T.Function name params body) =
-  Function name (regParamsIns ++ stackParamsIns ++ translateInstruction body)
+translateTopLevel :: T.TopLevel -> TopLevel
+translateTopLevel (T.Function name isGlobal params body) =
+  Function name isGlobal (regParamsIns ++ stackParamsIns ++ translateInstruction body)
   where
     (regParams', stackParams') = splitAt 6 params
     regParams = zip regParams' [Reg DI, Reg SI, Reg DX, Reg CX, Reg R8, Reg R9]
     stackParams = zip stackParams' [0 ..]
     regParamsIns = translateRegisterParameters regParams
     stackParamsIns = translateStackParameters stackParams
+translateTopLevel (T.StaticVariable name isGlobal ini) = StaticVariable name isGlobal ini
 
 translateRegisterParameters :: [(Identifier, Operand)] -> [Instruction]
 translateRegisterParameters [] = []

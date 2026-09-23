@@ -76,26 +76,29 @@ main = do
       return ast
 
   -- Semantic Analyzer
-  ast' <- case semanticAnalyze ast of
+  semanticAnalyserResult <- case semanticAnalyze ast of
     Left err -> do
       print err
       exitFailure
-    Right ast' -> do
+    Right semanticAnalyserResult -> do
       when (targetStage == S.CompilerMode S.SemanticAnalyzerMode) $
         do
-          TIO.putStrLn $ pretty ast'
+          TIO.putStrLn . pretty $ semanticProgram semanticAnalyserResult
           exitSuccess
-      return ast'
+      return semanticAnalyserResult
+
+  let symbols = semanticSymbols semanticAnalyserResult
+  let ast' = semanticProgram semanticAnalyserResult
 
   -- Tacky generator
-  let tackyAst = translateTacky ast'
+  let (tackyAst, symbols') = translateTacky symbols ast'
   when (targetStage == S.CompilerMode S.TackyMode) $
     do
       print tackyAst
       exitSuccess
 
   -- Code Generator
-  let assemblyAst = translate tackyAst
+  let assemblyAst = translate symbols' tackyAst
   when (targetStage == S.CompilerMode S.CodeGeneratorMode) $
     do
       print assemblyAst
