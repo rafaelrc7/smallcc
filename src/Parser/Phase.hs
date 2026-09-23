@@ -12,8 +12,8 @@ module Parser.Phase (
 where
 
 import           Language.C.Source (HasSourceSpan (..), SourceSpan)
+import           Language.C.Syntax (Exp, ExtensionPoint (..), X)
 import           Language.C.Type   (CType)
-import           Parser.AST        (Exp, ExtensionPoint (..), X)
 
 data Parsed
 

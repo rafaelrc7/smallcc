@@ -1,6 +1,6 @@
 module SemanticAnalyzer where
 
-import           Parser.AST              (Program)
+import           Language.C.Syntax       (Program)
 import           Parser.Phase            (ParserPhase)
 import           Semantic.Pipeline       (TypeCheckResult (..), analyze)
 import           Semantic.Symbol         (SymbolTable)

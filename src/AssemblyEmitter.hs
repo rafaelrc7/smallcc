@@ -1,7 +1,7 @@
 module AssemblyEmitter where
 
 import           Assembly.Emit         (emit)
-import           AssemblyGenerator.AST
+import           Assembly.IR           (Program)
 import           Data.Text             (Text)
 
 emitAssembly :: Program -> Text

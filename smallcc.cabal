@@ -79,8 +79,6 @@ library
 
   -- Modules included in this library but not exported.
   other-modules:
-    AssemblyEmitter.AST
-    AssemblyGenerator.AST
     Assembly.Allocate
     Assembly.Emit
     Assembly.Fixup
@@ -89,13 +87,11 @@ library
     Lexer.Error
     Lexer.Scanner
     Lexer.Token
-    Parser.AST
     Parser.Error
     Parser.Core
     Parser.Expression
     Parser.Grammar
     Parser.Phase
-    Parser.ParserMonad
     Parser.Specifier
     SemanticAnalyzer.Error
     SemanticAnalyzer.Phase
@@ -107,7 +103,6 @@ library
     Semantic.Symbol
     Semantic.SwitchResolution
     Semantic.TypeChecking
-    Tacky.AST
     Tacky.IR
     Tacky.Lower
 
