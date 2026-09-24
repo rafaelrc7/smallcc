@@ -4,7 +4,6 @@
 module Lexer.Token where
 
 import           Data.Text         (Text)
-import qualified Data.Text         as T
 import qualified Language.C.Name   as Name
 import           Language.C.Source (HasSourceSpan (..), SourcePosition,
                                     SourceSpan (..), advancePosition)
@@ -26,7 +25,7 @@ instance HasSourceSpan Token where
 data TokenType
   = Keyword Keyword
   | Identifier Name.Identifier
-  | Constant Integer
+  | IntegerConstant Integer (Maybe IntegerConstantSuffix)
   | String Text
   | OpenParens
   | CloseParens
@@ -71,8 +70,13 @@ data TokenType
   | Comma
   deriving (Show, Eq)
 
+data IntegerConstantSuffix
+  = IntegerLongSuffix
+  deriving (Show, Eq)
+
 data Keyword
   = Int
+  | Long
   | Void
   | Return
   | If
@@ -98,6 +102,7 @@ tokenSpan (Token _ lexeme start) = SourceSpan start (advancePosition lexeme star
 
 scanKeyword :: Text -> Maybe Keyword
 scanKeyword "int"      = Just Int
+scanKeyword "long"     = Just Long
 scanKeyword "void"     = Just Void
 scanKeyword "return"   = Just Return
 scanKeyword "if"       = Just If
@@ -117,55 +122,60 @@ scanKeyword _          = Nothing
 
 instance PrettyPrinter TokenType where
   pretty :: TokenType -> Text
-  pretty (Keyword i)         = pretty i
-  pretty (Identifier i)      = pretty i
-  pretty (Constant i)        = T.pack (show i)
-  pretty (String s)          = "\"" <> s <> "\""
-  pretty OpenParens          = "("
-  pretty CloseParens         = ")"
-  pretty OpenBrace           = "{"
-  pretty CloseBrace          = "}"
-  pretty Semicolon           = ";"
-  pretty Complement          = "~"
-  pretty Decrement           = "--"
-  pretty Increment           = "++"
-  pretty Minus               = "-"
-  pretty Plus                = "+"
-  pretty Asterisk            = "*"
-  pretty ForwardSlash        = "/"
-  pretty Percent             = "%"
-  pretty And                 = "&&"
-  pretty BitAnd              = "&"
-  pretty Or                  = "||"
-  pretty BitOr               = "|"
-  pretty BitXOR              = "^"
-  pretty Less                = "<"
-  pretty LessOrEqual         = "<="
-  pretty BitShiftLeft        = "<<"
-  pretty Greater             = ">"
-  pretty GreaterOrEqual      = ">="
-  pretty BitShiftRight       = ">>"
-  pretty Not                 = "!"
-  pretty NotEqualsTo         = "!="
-  pretty EqualsTo            = "=="
-  pretty Equals              = "="
-  pretty IncAssign           = "+="
-  pretty DecAssign           = "-="
-  pretty MulAssign           = "*="
-  pretty DivAssign           = "/="
-  pretty ModAssign           = "%="
-  pretty BitAndAssign        = "&="
-  pretty BitOrAssign         = "|="
-  pretty BitXORAssign        = "^="
-  pretty BitShiftLeftAssign  = "<<="
-  pretty BitShiftRightAssign = ">>="
-  pretty QuestionMark        = "?"
-  pretty Colon               = ":"
-  pretty Comma               = ","
+  pretty (Keyword i)                  = pretty i
+  pretty (Identifier i)               = pretty i
+  pretty (IntegerConstant val suffix) = pretty val <> pretty suffix
+  pretty (String s)                   = "\"" <> s <> "\""
+  pretty OpenParens                   = "("
+  pretty CloseParens                  = ")"
+  pretty OpenBrace                    = "{"
+  pretty CloseBrace                   = "}"
+  pretty Semicolon                    = ";"
+  pretty Complement                   = "~"
+  pretty Decrement                    = "--"
+  pretty Increment                    = "++"
+  pretty Minus                        = "-"
+  pretty Plus                         = "+"
+  pretty Asterisk                     = "*"
+  pretty ForwardSlash                 = "/"
+  pretty Percent                      = "%"
+  pretty And                          = "&&"
+  pretty BitAnd                       = "&"
+  pretty Or                           = "||"
+  pretty BitOr                        = "|"
+  pretty BitXOR                       = "^"
+  pretty Less                         = "<"
+  pretty LessOrEqual                  = "<="
+  pretty BitShiftLeft                 = "<<"
+  pretty Greater                      = ">"
+  pretty GreaterOrEqual               = ">="
+  pretty BitShiftRight                = ">>"
+  pretty Not                          = "!"
+  pretty NotEqualsTo                  = "!="
+  pretty EqualsTo                     = "=="
+  pretty Equals                       = "="
+  pretty IncAssign                    = "+="
+  pretty DecAssign                    = "-="
+  pretty MulAssign                    = "*="
+  pretty DivAssign                    = "/="
+  pretty ModAssign                    = "%="
+  pretty BitAndAssign                 = "&="
+  pretty BitOrAssign                  = "|="
+  pretty BitXORAssign                 = "^="
+  pretty BitShiftLeftAssign           = "<<="
+  pretty BitShiftRightAssign          = ">>="
+  pretty QuestionMark                 = "?"
+  pretty Colon                        = ":"
+  pretty Comma                        = ","
+
+instance PrettyPrinter IntegerConstantSuffix where
+  pretty :: IntegerConstantSuffix -> Text
+  pretty IntegerLongSuffix = "l"
 
 instance PrettyPrinter Keyword where
   pretty :: Keyword -> Text
   pretty Int      = "int"
+  pretty Long     = "long"
   pretty Void     = "void"
   pretty Return   = "return"
   pretty If       = "if"

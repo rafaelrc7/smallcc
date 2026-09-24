@@ -23,6 +23,10 @@ instance PrettyPrinter Int64 where
   pretty :: Int64 -> Text
   pretty = pack . show
 
+instance PrettyPrinter Integer where
+  pretty :: Integer -> Text
+  pretty = pack . show
+
 instance PrettyPrinter Char where
   pretty :: Char -> Text
   pretty = pack . show

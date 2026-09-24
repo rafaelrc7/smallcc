@@ -16,8 +16,8 @@ import qualified Data.Text.Read       as T
 import qualified Language.C.Name
 import           Language.C.Source    (SourcePosition (..))
 import           Lexer.Error          (LexerError (..), LexerErrorType (..))
-import           Lexer.Token          (Lexeme, Token (..), TokenType (..),
-                                       scanKeyword)
+import           Lexer.Token          (IntegerConstantSuffix (..), Lexeme,
+                                       Token (..), TokenType (..), scanKeyword)
 
 type Buffer = L.Text
 
@@ -84,7 +84,7 @@ scanToken =
     Just ',' -> consumeSymbol >> ret Comma
     Just s
       | isSpace s -> consumeSymbol >> nextToken
-      | isDigit s -> consumeSymbol >> scanConstant
+      | isDigit s -> consumeSymbol >> scanIntegerConstant
       | isAlpha_ s -> consumeSymbol >> scanIdentifier
       | otherwise ->
           scanCompoundToken
@@ -139,8 +139,8 @@ scanLineMarker = do
 
   modify resetLexeme
   line <-
-    scanConstant >>= \case
-      Token (Constant l) _ _ -> return l
+    scanIntegerConstant >>= \case
+      Token (IntegerConstant l Nothing) _ _ -> return l
       _ -> err MalformedToken
 
   expect ' '
@@ -183,21 +183,41 @@ peekSymbol =
       Just (symbol, _) -> return $ Just symbol
       Nothing          -> return Nothing
 
-scanConstant :: LexerMonad Token
-scanConstant =
+scanIntegerConstant :: LexerMonad Token
+scanIntegerConstant =
   peekSymbol >>= \case
-    Nothing -> token
+    Nothing -> emitConstant Nothing
     Just s
-      | isBoundary s -> token
-      | isDigit s -> consumeSymbol >> scanConstant
-      | otherwise -> scanUnknownToken
+      | isBoundary s -> emitConstant Nothing
+      | isDigit s -> consumeSymbol >> scanIntegerConstant
+      | otherwise -> Just <$> scanSuffix s >>= emitConstant
   where
-    token :: LexerMonad Token
-    token =
-      get >>= \(LexerState (RemainingBuffer _ _) (CurrentLexeme l _)) ->
-        case T.decimal l of
-          Right (value, _) -> ret $ Constant value
-          Left e           -> err $ MalformedConstant e
+    scanSuffix :: Char -> LexerMonad IntegerConstantSuffix
+    scanSuffix suffixSymbol = do
+      suffix <- case suffixSymbol of
+          'l' -> return IntegerLongSuffix
+          'L' -> return IntegerLongSuffix
+          _   -> scanUnknownToken
+      void consumeSymbol
+      peekSymbol >>= \case
+        Nothing -> return suffix
+        Just s
+          | isBoundary s -> return suffix
+          | otherwise -> scanUnknownToken
+
+    emitConstant :: Maybe IntegerConstantSuffix -> LexerMonad Token
+    emitConstant suffix =
+      get >>= \(LexerState (RemainingBuffer _ _) (CurrentLexeme l _)) -> do
+        let digits = case suffix of
+              Nothing -> l
+              Just _  -> T.dropEnd 1 l
+
+        case T.decimal digits of
+          Right (value, r)
+            | T.null r -> ret $ IntegerConstant value suffix
+          Right _      -> err MalformedToken
+          Left e       -> err $ MalformedConstant e
+
 
 scanString :: LexerMonad Token
 scanString = expect '"' >> scanString' >>= ret . String
@@ -271,7 +291,7 @@ scanCompoundToken tokens =
           Nothing -> throwError e
           Just t  -> consumeSymbol >> ret t
 
-scanUnknownToken :: LexerMonad Token
+scanUnknownToken :: LexerMonad a
 scanUnknownToken =
   peekSymbol >>= \case
     Nothing -> err UnknownToken
