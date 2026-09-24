@@ -2,10 +2,15 @@
 
 module Assembly.Allocate (AllocatedTopLevel (..), allocate) where
 
-import Assembly.IR
-import Control.Monad.State.Strict (get, put, runState)
-import qualified Data.Map as Map
-import qualified Tacky.IR as Tacky
+import           Assembly.IR                (ByteCount (ByteCount),
+                                             Instruction (Binary, Cmp, Idiv, Mov, Push, SetCC, Unary),
+                                             Operand (Data, Pseudo, Stack),
+                                             Program (..),
+                                             StackOffset (StackOffset, getStackOffset),
+                                             TopLevel (..))
+import           Control.Monad.State.Strict (get, put, runState)
+import qualified Data.Map                   as Map
+import qualified Tacky.IR                   as Tacky
 
 data AllocatedTopLevel = AllocatedTopLevel TopLevel ByteCount
 
@@ -30,7 +35,7 @@ allocate symbols (Program topLevels) = map allocateTopLevel topLevels
     allocateOperand (Pseudo name) = case Map.lookup name symbols of
       Just (Tacky.Symbol _ Tacky.StaticAttributes {}) -> case name of
         Tacky.NamedValue identifier -> pure (Data identifier)
-        Tacky.TemporaryValue _ -> stack name
+        Tacky.TemporaryValue _      -> stack name
       _ -> stack name
     allocateOperand operand = pure operand
 

@@ -4,13 +4,13 @@
 
 module Lexer.Error where
 
-import           Data.Text   (Text, pack)
-import           Error       (Error)
-import           Lexer.Token (Lexeme)
-import           Location    (Locatable (..), Location)
-import           Pretty      (PrettyPrinter (..))
+import           Data.Text         (Text, pack)
+import           Error             (Error (..))
+import           Language.C.Source (SourcePosition, SourceSpan, pointSpan)
+import           Lexer.Token       (Lexeme)
+import           Pretty            (PrettyPrinter (..))
 
-data LexerError = LexerError LexerErrorType Lexeme Location
+data LexerError = LexerError LexerErrorType Lexeme SourcePosition
   deriving (Show)
 
 data LexerErrorType
@@ -20,10 +20,6 @@ data LexerErrorType
   | MalformedConstant String
   | UnexpectedSymbol Char (Maybe Char)
   deriving (Show)
-
-instance Locatable LexerError where
-  locate :: LexerError -> Maybe Location
-  locate (LexerError _ _ loc) = Just loc
 
 instance PrettyPrinter LexerError where
   pretty :: LexerError -> Text
@@ -37,4 +33,6 @@ instance PrettyPrinter LexerError where
         (Just c) -> pretty c
         Nothing  -> "EOF"
 
-instance Error LexerError
+instance Error LexerError where
+  errorSpan :: LexerError -> Maybe SourceSpan
+  errorSpan (LexerError _ _ position) = Just (pointSpan position)

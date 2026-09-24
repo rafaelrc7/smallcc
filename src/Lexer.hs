@@ -6,6 +6,7 @@ import           Control.Monad.State  (evalState)
 import           Data.Text            (Text)
 import qualified Data.Text            as T
 import qualified Data.Text.Lazy.IO    as L
+import           Language.C.Source    (SourcePosition (..))
 import           Lexer.Error          (LexerError (..),
                                        LexerErrorType (ReachedEOF))
 import           Lexer.Scanner        (Buffer, CurrentLexeme (CurrentLexeme),
@@ -13,16 +14,15 @@ import           Lexer.Scanner        (Buffer, CurrentLexeme (CurrentLexeme),
                                        RemainingBuffer (RemainingBuffer),
                                        nextToken)
 import           Lexer.Token          (Token)
-import           Location
 
 fromFile :: FilePath -> IO Buffer
 fromFile = L.readFile
 
 scanUntilEOF :: Text -> Buffer -> Either LexerError [Token]
 scanUntilEOF bufferName buffer =
-  evalState (runExceptT scanUntilEOF') $ LexerState (RemainingBuffer buffer startingLoc) (CurrentLexeme T.empty startingLoc)
+  evalState (runExceptT scanUntilEOF') $ LexerState (RemainingBuffer buffer startingPosition) (CurrentLexeme T.empty startingPosition)
   where
-    startingLoc = Location 1 1 (Just bufferName)
+    startingPosition = SourcePosition 1 1 (Just bufferName)
     scanUntilEOF' :: LexerMonad [Token]
     scanUntilEOF' = handleError handler $ (:) <$> nextToken <*> scanUntilEOF'
       where

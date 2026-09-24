@@ -11,9 +11,9 @@ module SemanticAnalyzer.Error
 where
 
 import           Data.Text         (Text)
-import           Error             (Error)
+import           Error             (Error (..))
 import           Language.C.Name   (Identifier, identifierText)
-import           Language.C.Source (Diagnostic (..),
+import           Language.C.Source (Diagnostic (..), SourceSpan,
                                     HasSourceSpan (getSourceSpan))
 import           Pretty            (PrettyPrinter (..))
 
@@ -70,4 +70,6 @@ prettyKind (MissingSymbol name) = named "Internal error: missing symbol" name
 named :: Text -> Identifier -> Text
 named prefix name = prefix <> " '" <> identifierText name <> "'"
 
-instance Error SemanticError
+instance Error SemanticError where
+  errorSpan :: SemanticError -> Maybe SourceSpan
+  errorSpan = diagnosticSpan

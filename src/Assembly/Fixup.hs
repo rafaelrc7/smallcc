@@ -1,7 +1,13 @@
 module Assembly.Fixup (fixup) where
 
-import Assembly.Allocate (AllocatedTopLevel (..))
-import Assembly.IR
+import           Assembly.Allocate (AllocatedTopLevel (..))
+import           Assembly.IR       (BinaryOperator (Mult, ShiftLeft, ShiftRight),
+                                    ByteCount (ByteCount),
+                                    Instruction (AllocateStack, Binary, Cmp, Idiv, Mov),
+                                    Operand (Imm, Reg), Program (..),
+                                    Register (CX, R10, R11),
+                                    TopLevel (Function, StaticVariable),
+                                    isMemoryOperand)
 
 fixup :: [AllocatedTopLevel] -> Program
 fixup = Program . map fixTopLevel

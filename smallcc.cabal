@@ -71,7 +71,6 @@ library
     Language.C.Syntax
     Language.C.Type
     Lexer
-    Location
     Parser
     Pretty
     SemanticAnalyzer

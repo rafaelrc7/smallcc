@@ -2,13 +2,15 @@
 
 module Error where
 
-import           Data.Text.IO (hPutStrLn)
-import           Location     (Locatable (..))
-import           Pretty       (PrettyPrinter (..))
-import           System.IO    (stderr)
+import           Data.Text.IO      (hPutStrLn)
+import           Language.C.Source (SourceSpan)
+import           Pretty            (PrettyPrinter (..))
+import           System.IO         (stderr)
 
-class (PrettyPrinter a, Locatable a) => Error a where
+class PrettyPrinter a => Error a where
+  errorSpan :: a -> Maybe SourceSpan
+
   putError :: a -> IO ()
   putError err = hPutStrLn stderr $ loc <> "Error: " <> pretty err
     where
-      loc = maybe "" (\loc' -> pretty loc' <> ":") (locate err)
+      loc = maybe "" (\span' -> pretty span' <> ":") (errorSpan err)

@@ -1,19 +1,28 @@
-{-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE FlexibleContexts  #-}
+{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Assembly.Emit (emit) where
 
-import Assembly.IR
-import Control.Monad (when)
-import Control.Monad.Reader (ReaderT, ask, local, runReaderT)
-import Control.Monad.Writer.Strict (Writer, execWriter, tell)
-import Data.Maybe (mapMaybe)
-import Data.Set (Set)
-import qualified Data.Set as Set
-import Data.Text (Text)
-import qualified Data.Text as Text
-import Language.C.Name (Identifier, identifierText, labelText)
+import           Assembly.IR                 (Alignment (getAlignment),
+                                              BinaryOperator (..),
+                                              ByteCount (getByteCount),
+                                              Conditional (..),
+                                              Instruction (..), Operand (..),
+                                              Program (..), Register (..),
+                                              StackOffset (getStackOffset),
+                                              TopLevel (..), UnaryOperator (..),
+                                              Width (..))
+import           Control.Monad               (when)
+import           Control.Monad.Reader        (ReaderT, ask, local, runReaderT)
+import           Control.Monad.Writer.Strict (Writer, execWriter, tell)
+import           Data.Maybe                  (mapMaybe)
+import           Data.Set                    (Set)
+import qualified Data.Set                    as Set
+import           Data.Text                   (Text)
+import qualified Data.Text                   as Text
+import           Language.C.Name             (Identifier, identifierText,
+                                              labelText)
 
 type Emitter = ReaderT (Set Identifier) (Writer Text)
 
@@ -71,12 +80,12 @@ emitOperand :: Width -> Operand -> Emitter ()
 emitOperand width operand = case operand of
   Reg register -> tell (registerName width register)
   Stack offset -> tell (number (getStackOffset offset) <> "(%rbp)")
-  Imm value -> tell ("$" <> number value)
-  Data name -> tell (identifierText name <> "(%rip)")
-  Pseudo _ -> error "pseudo register reached assembly emission"
+  Imm value    -> tell ("$" <> number value)
+  Data name    -> tell (identifierText name <> "(%rip)")
+  Pseudo _     -> error "pseudo register reached assembly emission"
 
 suffix :: Width -> Text
-suffix Byte = "b"
+suffix Byte     = "b"
 suffix Longword = "l"
 suffix Quadword = "q"
 
@@ -93,21 +102,21 @@ unaryMnemonic :: UnaryOperator -> Text
 unaryMnemonic Neg = "neg"
 unaryMnemonic Not = "not"
 binaryMnemonic :: BinaryOperator -> Text
-binaryMnemonic Add = "add"
-binaryMnemonic Sub = "sub"
-binaryMnemonic Mult = "imul"
-binaryMnemonic And = "and"
-binaryMnemonic Or = "or"
-binaryMnemonic Xor = "xor"
-binaryMnemonic ShiftLeft = "sal"
+binaryMnemonic Add        = "add"
+binaryMnemonic Sub        = "sub"
+binaryMnemonic Mult       = "imul"
+binaryMnemonic And        = "and"
+binaryMnemonic Or         = "or"
+binaryMnemonic Xor        = "xor"
+binaryMnemonic ShiftLeft  = "sal"
 binaryMnemonic ShiftRight = "sar"
 
 conditionName :: Conditional -> Text
-conditionName E = "e"
+conditionName E  = "e"
 conditionName NE = "ne"
-conditionName G = "g"
+conditionName G  = "g"
 conditionName GE = "ge"
-conditionName L = "l"
+conditionName L  = "l"
 conditionName LE = "le"
 
 number :: Show a => a -> Text

@@ -1,10 +1,20 @@
 module Assembly.Generate (generate) where
 
-import Assembly.IR
-import Language.C.Constant (Constant (CInt))
-import Language.C.Type (CType (IntType))
-import qualified Data.Map as Map
-import qualified Tacky.IR as Tacky
+import           Assembly.IR         (Alignment (Alignment),
+                                      BinaryOperator (..),
+                                      ByteCount (ByteCount),
+                                      Conditional (E, G, GE, L, LE, NE),
+                                      Instruction (AllocateStack, Binary, Call, Cmp, DeallocateStack, Idiv, Jmp, JmpCC, Label, Mov, Push, Ret, SetCC, SignExtend, Unary),
+                                      Operand (Imm, Pseudo, Reg, Stack),
+                                      Program (..),
+                                      Register (AX, CX, DI, DX, R8, R9, SI),
+                                      StackOffset (StackOffset),
+                                      TopLevel (Function, StaticVariable),
+                                      UnaryOperator (Neg, Not), Width (..))
+import qualified Data.Map            as Map
+import           Language.C.Constant (Constant (CInt))
+import           Language.C.Type     (CType (IntType))
+import qualified Tacky.IR            as Tacky
 
 generate :: Tacky.SymbolTable -> Tacky.Program -> Program
 generate symbols (Tacky.Program topLevels) = Program (map generateTopLevel topLevels)
@@ -71,7 +81,7 @@ generate symbols (Tacky.Program topLevels) = Program (map generateTopLevel topLe
       memory -> [Mov (valueWidth value) memory (Reg AX), Push Quadword (Reg AX)]
 
     operand (Tacky.Constant (CInt value)) = Imm value
-    operand (Tacky.Variable name) = Pseudo name
+    operand (Tacky.Variable name)         = Pseudo name
 
     valueWidth (Tacky.Constant _) = Longword
     valueWidth (Tacky.Variable name) = maybe Longword (typeWidth . Tacky.symbolType) (Map.lookup name symbols)
@@ -82,10 +92,10 @@ argumentRegisters :: [Register]
 
 typeWidth :: CType -> Width
 typeWidth IntType = Longword
-typeWidth _ = error "function values do not have an assembly width"
+typeWidth _       = error "function values do not have an assembly width"
 
 nextWidth :: Width -> Width
-nextWidth Byte = Longword
+nextWidth Byte     = Longword
 nextWidth Longword = Quadword
 nextWidth Quadword = Quadword
 

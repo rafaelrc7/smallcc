@@ -17,7 +17,7 @@ import           Data.Set          (Set)
 import qualified Data.Set          as Set
 import           Data.Text         (Text)
 import qualified Data.Text         as Text
-import           Error             (Error)
+import           Error             (Error (..))
 import           Language.C.Source (Diagnostic (..), SourceSpan, spanStart)
 import           Lexer.Token       (Token (..), tokenSpan)
 import           Pretty            (PrettyPrinter (..))
@@ -84,4 +84,6 @@ instance Monoid ParserError where
   mempty  :: ParserError
   mempty = Diagnostic Nothing (UnexpectedToken Set.empty Nothing)
 
-instance Error ParserError
+instance Error ParserError where
+  errorSpan :: ParserError -> Maybe SourceSpan
+  errorSpan = diagnosticSpan

@@ -6,22 +6,22 @@ module Lexer.Token where
 import           Data.Text         (Text)
 import qualified Data.Text         as T
 import qualified Language.C.Name   as Name
-import           Language.C.Source (SourceSpan (..), advancePosition)
-import           Location          (Locatable (..), Location)
+import           Language.C.Source (HasSourceSpan (..), SourcePosition,
+                                    SourceSpan (..), advancePosition)
 import           Pretty            (PrettyPrinter (..))
 
 type Lexeme = Text
 
-data Token = Token TokenType Lexeme Location
+data Token = Token TokenType Lexeme SourcePosition
   deriving (Show, Eq)
 
 instance Ord Token where
   compare :: Token -> Token -> Ordering
   compare (Token _ _ loc1) (Token _ _ loc2) = compare loc1 loc2
 
-instance Locatable Token where
-  locate :: Token -> Maybe Location
-  locate (Token _ _ loc) = Just loc
+instance HasSourceSpan Token where
+  getSourceSpan :: Token -> SourceSpan
+  getSourceSpan = tokenSpan
 
 data TokenType
   = Keyword Keyword

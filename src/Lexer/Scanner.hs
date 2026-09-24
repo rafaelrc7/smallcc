@@ -13,19 +13,18 @@ import           Data.Int             (Int64)
 import qualified Data.Text            as T
 import qualified Data.Text.Lazy       as L
 import qualified Data.Text.Read       as T
+import qualified Language.C.Name
+import           Language.C.Source    (SourcePosition (..))
 import           Lexer.Error          (LexerError (..), LexerErrorType (..))
 import           Lexer.Token          (Lexeme, Token (..), TokenType (..),
                                        scanKeyword)
-import qualified Language.C.Name
-import           Language.C.Source      (sourceColumn)
-import           Location
 
 type Buffer = L.Text
 
-data CurrentLexeme = CurrentLexeme Lexeme Location
+data CurrentLexeme = CurrentLexeme Lexeme SourcePosition
   deriving (Show)
 
-data RemainingBuffer = RemainingBuffer Buffer Location
+data RemainingBuffer = RemainingBuffer Buffer SourcePosition
   deriving (Show)
 
 data LexerState = LexerState RemainingBuffer CurrentLexeme
@@ -53,17 +52,17 @@ expect s =
       | s' == s -> return ()
       | otherwise -> err $ UnexpectedSymbol s (Just s')
 
-nextCol :: Location -> Location
-nextCol (Location line col buff) = Location line (succ col) buff
+nextCol :: SourcePosition -> SourcePosition
+nextCol position = position {sourceColumn = succ (sourceColumn position)}
 
-nextLine :: Location -> Location
-nextLine (Location line _ buff) = Location (succ line) 1 buff
+nextLine :: SourcePosition -> SourcePosition
+nextLine position = position {sourceLine = succ (sourceLine position), sourceColumn = 1}
 
-setLine :: Location -> Line -> Location
-setLine (Location _ col buff) line = Location line col buff
+setLine :: SourcePosition -> Int64 -> SourcePosition
+setLine position line = position {sourceLine = line}
 
-setBufferName :: Location -> T.Text -> Location
-setBufferName (Location line col _) buff = Location line col (Just buff)
+setSourceName :: SourcePosition -> T.Text -> SourcePosition
+setSourceName position name = position {sourceName = Just name}
 
 nextToken :: LexerMonad Token
 nextToken = modify resetLexeme >> scanToken
@@ -126,8 +125,8 @@ scanToken =
 setLine' :: Int64 -> LexerMonad ()
 setLine' line = modify (\(LexerState (RemainingBuffer buff loc) lexe) -> LexerState (RemainingBuffer buff (setLine loc line)) lexe)
 
-setBufferName' :: T.Text -> LexerMonad ()
-setBufferName' buffName = modify (\(LexerState (RemainingBuffer buff loc) lexe) -> LexerState (RemainingBuffer buff (setBufferName loc buffName)) lexe)
+setSourceName' :: T.Text -> LexerMonad ()
+setSourceName' name = modify (\(LexerState (RemainingBuffer buff position) lexeme) -> LexerState (RemainingBuffer buff (setSourceName position name)) lexeme)
 
 scanLineMarker :: LexerMonad ()
 scanLineMarker = do
@@ -154,7 +153,7 @@ scanLineMarker = do
   consumeUntilEOL
 
   setLine' (fromIntegral line)
-  setBufferName' buff
+  setSourceName' buff
 
 consumeUntilEOL :: LexerMonad ()
 consumeUntilEOL =
