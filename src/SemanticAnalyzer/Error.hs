@@ -1,7 +1,6 @@
-{-# LANGUAGE FlexibleInstances    #-}
-{-# LANGUAGE InstanceSigs         #-}
-{-# LANGUAGE OverloadedStrings    #-}
-{-# LANGUAGE TypeSynonymInstances #-}
+{-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE InstanceSigs      #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 module SemanticAnalyzer.Error
   ( SemanticError,
@@ -13,8 +12,8 @@ where
 import           Data.Text         (Text)
 import           Error             (Error (..))
 import           Language.C.Name   (Identifier, identifierText)
-import           Language.C.Source (Diagnostic (..), SourceSpan,
-                                    HasSourceSpan (getSourceSpan))
+import           Language.C.Source (Diagnostic (..),
+                                    HasSourceSpan (getSourceSpan), SourceSpan)
 import           Pretty            (PrettyPrinter (..))
 
 data SemanticErrorKind

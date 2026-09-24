@@ -1,30 +1,35 @@
-{-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE FlexibleContexts  #-}
+{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
 
 module Tacky.Lower (lowerProgram) where
 
-import Control.Monad (forM_, void)
-import Control.Monad.State.Strict (execState, gets, modify')
-import qualified Data.Map as Map
-import Data.Maybe (fromMaybe, mapMaybe)
-import qualified Data.Text as Text
-import Language.C.Annotation (HasType (getType))
-import Language.C.Constant (Constant (CInt))
-import Language.C.Name (Identifier, LabelName (..), TemporaryId (..), UniqueId (..), identifierText)
-import qualified Language.C.Syntax as C
-import Language.C.Type (CType (IntType))
-import Numeric.Natural (Natural)
-import qualified Semantic.Symbol as Semantic
-import SemanticAnalyzer.Phase (HasResolvedLabel (resolvedLabel), HasSwitchMetadata (..), LowerablePhase, SwitchLabel (..))
-import Tacky.IR
+import           Control.Monad              (forM_, void)
+import           Control.Monad.State.Strict (execState, gets, modify')
+import qualified Data.Map                   as Map
+import           Data.Maybe                 (fromMaybe, mapMaybe)
+import qualified Data.Text                  as Text
+import           Language.C.Annotation      (HasType (getType))
+import           Language.C.Constant        (Constant (CInt))
+import           Language.C.Name            (Identifier, LabelName (..),
+                                             TemporaryId (..), UniqueId (..),
+                                             identifierText)
+import qualified Language.C.Syntax          as C
+import           Language.C.Type            (CType (IntType))
+import           Numeric.Natural            (Natural)
+import qualified Semantic.Symbol            as Semantic
+import           SemanticAnalyzer.Phase     (HasResolvedLabel (resolvedLabel),
+                                             HasSwitchMetadata (..),
+                                             LowerablePhase, SwitchLabel (..))
+import           Tacky.IR
 
 data LowerState = LowerState
   { currentFunction :: Identifier,
-    nextTemporary :: Natural,
-    nextLabel :: Natural,
-    symbols :: SymbolTable,
-    instructions :: [Instruction]
+    nextTemporary   :: Natural,
+    nextLabel       :: Natural,
+    symbols         :: SymbolTable,
+    instructions    :: [Instruction]
   }
 
 lowerProgram :: LowerablePhase p => Semantic.SymbolTable -> C.Program p -> TackyResult
@@ -36,7 +41,7 @@ lowerProgram semanticSymbols (C.Program declarations) =
     finalSymbols = foldl (\table state -> Map.union (symbols state) table) initialSymbols lowered
 
 lowerTopLevel table (C.FunDecl function) = fst <$> lowerFunction table function
-lowerTopLevel _ (C.VarDecl _) = Nothing
+lowerTopLevel _ (C.VarDecl _)            = Nothing
 
 lowerFunctionState table (C.FunDecl function) = snd <$> lowerFunction table function
 lowerFunctionState _ (C.VarDecl _) = Nothing
@@ -49,7 +54,7 @@ lowerFunction table (C.FunctionDeclaration _ name parameters (Just body) _) =
     state = execState (lowerBlock body) initial
     global = case Map.lookup (NamedValue name) table of
       Just (Symbol _ (FunctionAttributes _ value)) -> value
-      _ -> False
+      _                                            -> False
 
 convertSymbols :: Semantic.SymbolTable -> SymbolTable
 convertSymbols = Map.fromList . map convert . Map.toList
@@ -61,15 +66,15 @@ convertSymbols = Map.fromList . map convert . Map.toList
         Semantic.LocalAttrs -> LocalAttributes))
 
     convertInitial (Semantic.Initial value) = Initial value
-    convertInitial Semantic.Tentative = Tentative
-    convertInitial Semantic.NoInitializer = NoInitializer
+    convertInitial Semantic.Tentative       = Tentative
+    convertInitial Semantic.NoInitializer   = NoInitializer
 
 lowerStaticVariables :: SymbolTable -> [TopLevel]
 lowerStaticVariables = mapMaybe lower . Map.toList
   where
     lower (NamedValue name, Symbol _ (StaticAttributes initial global)) = case initial of
       Initial value -> Just (StaticVariable name global value)
-      Tentative -> Just (StaticVariable name global (CInt 0))
+      Tentative     -> Just (StaticVariable name global (CInt 0))
       NoInitializer -> Nothing
     lower _ = Nothing
 
@@ -98,7 +103,7 @@ appendLabel (LabelName label) suffix = LabelName (label <> suffix)
 lowerBlock (C.Block items) = mapM_ lowerBlockItem items
 lowerBlockItem item = case item of
   C.BlockDeclaration declaration -> lowerDeclaration declaration
-  C.BlockStatement statement -> lowerStatement statement
+  C.BlockStatement statement     -> lowerStatement statement
 
 lowerDeclaration declaration = case declaration of
   C.FunDecl _ -> pure ()
@@ -111,11 +116,11 @@ lowerDeclaration declaration = case declaration of
 
 lowerStatement statement = case statement of
   C.LabeledStatement label body -> lowerCLabel label >> lowerStatement body
-  C.UnlabeledStatement body -> lowerUnlabeled body
+  C.UnlabeledStatement body     -> lowerUnlabeled body
 
 lowerCLabel label = case label of
   C.Label annotation _ -> emit (Label (resolvedLabel annotation))
-  C.Case annotation _ -> emit (Label (resolvedLabel annotation))
+  C.Case annotation _  -> emit (Label (resolvedLabel annotation))
   C.Default annotation -> emit (Label (resolvedLabel annotation))
 
 lowerUnlabeled statement = case statement of
@@ -170,7 +175,7 @@ lowerUnlabeled statement = case statement of
     emit (JumpIfZero value breakLabel)
     lowerStatement body
     emit (Label continue)
-    mapM_ (void . lowerExpression) post
+    mapM_ lowerExpression post
     emitMany [Jump start, Label breakLabel]
   C.Break annotation -> emit (Jump (appendLabel (resolvedLabel annotation) "_break"))
   C.Continue annotation -> emit (Jump (appendLabel (resolvedLabel annotation) "_continue"))
@@ -181,7 +186,7 @@ lowerSwitch annotation expression body = do
       breakLabel = appendLabel base "_break"
       defaultLabel = fromMaybe breakLabel (Map.lookup SDefault labels)
   value <- lowerExpression expression
-  forM_ (Map.toList labels) $ \entry -> case entry of
+  forM_ (Map.toList labels) $ \case
     (SDefault, _) -> pure ()
     (SCase constant, caseLabel) -> do
       temporary <- newTemporary IntType
@@ -192,7 +197,7 @@ lowerSwitch annotation expression body = do
 
 lowerForInit initial = case initial of
   C.InitDecl declaration -> lowerDeclaration (C.VarDecl declaration)
-  C.InitExp expression -> mapM_ (void . lowerExpression) expression
+  C.InitExp expression   -> mapM_ lowerExpression expression
 
 lowerExpression expression = case expression of
   C.Constant _ value -> pure (Constant value)
