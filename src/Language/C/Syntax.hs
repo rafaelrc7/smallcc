@@ -15,6 +15,7 @@ import qualified Data.Text           as T
 import           GHC.Types           (Constraint, Type)
 import           Language.C.Constant (Constant (..))
 import           Language.C.Name     (Identifier, identifierText)
+import           Language.C.Type     (CType)
 import           Numeric.Natural     (Natural)
 import           Pretty              (PrettyPrinter (..), identLines, (<+>))
 
@@ -41,6 +42,9 @@ deriving instance (Forall Eq p) => Eq (FunctionDeclaration p)
 deriving instance (Forall Ord p) => Ord (FunctionDeclaration p)
 
 data VarDeclaration p = VarDeclaration (XVarDecl p) Identifier (Maybe (Exp p)) (Maybe StorageClass)
+
+data StorageClass = Static | Extern
+  deriving (Show, Eq, Ord)
 
 deriving instance (Forall Show p) => Show (VarDeclaration p)
 deriving instance (Forall Eq p) => Eq (VarDeclaration p)
@@ -108,6 +112,7 @@ deriving instance (Forall Ord p) => Ord (ForInit p)
 data Exp p
   = Constant (XConstant p) Constant
   | Var (XVar p) Identifier
+  | Cast (XCast p) CType (Exp p)
   | Unary (XUnary p) UnaryOperator (Exp p)
   | Binary (XBinary p) BinaryOperator (Exp p) (Exp p)
   | Assignment (XAssignment p) (Exp p) AssignmentOperator (Exp p)
@@ -167,9 +172,6 @@ data AssignmentOperator
   | BitShiftRightAssign
   deriving (Show, Eq, Ord)
 
-data StorageClass = Static | Extern
-  deriving (Show, Eq, Ord)
-
 -- Binary Operator Precedence --
 
 data Associativity = LeftAssociative | RightAssociative
@@ -223,6 +225,7 @@ data ExtensionPoint
   | AtCaseValue
   | AtConstant
   | AtVar
+  | AtCast
   | AtUnary
   | AtBinary
   | AtAssignment
@@ -233,7 +236,7 @@ data ExtensionPoint
 
 type family X (p :: Type) (point :: ExtensionPoint) :: Type
 
-type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p))
+type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p))
 
 type XExpression p = X p 'AtExpression
 type XCompound p = X p 'AtCompound
@@ -253,6 +256,7 @@ type XCaseV p = X p 'AtCaseValue
 type XDefault p = X p 'AtDefault
 type XConstant p = X p 'AtConstant
 type XVar p = X p 'AtVar
+type XCast p = X p 'AtCast
 type XUnary p = X p 'AtUnary
 type XBinary p = X p 'AtBinary
 type XAssignment p = X p 'AtAssignment
@@ -346,6 +350,7 @@ instance PrettyPrinter (Exp p) where
   pretty (Assignment _ exprl op exprr) = "(" <> T.intercalate " " [pretty exprl, pretty op, pretty exprr] <> ")"
   pretty (Conditional _ cond exp1 exp2) = "(" <> pretty cond <> " ? " <> pretty exp1 <> " : " <> pretty exp2 <> ")"
   pretty (FunctionCall _ name args) = identifierText name <> "(" <> T.intercalate ", " (map pretty args) <> ")"
+  pretty (Cast _ typ expr) = "(" <> pretty typ <> ")" <> pretty expr
 
 instance PrettyPrinter UnaryOperator where
   pretty :: UnaryOperator -> Text

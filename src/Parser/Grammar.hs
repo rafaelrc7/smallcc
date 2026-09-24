@@ -9,7 +9,7 @@ import           Language.C.Syntax   (Block (..), BlockItem (..),
                                       Declaration (..), Exp, ForInit (..),
                                       FunctionDeclaration (FunctionDeclaration),
                                       Label (..), Program (..), Statement (..),
-                                      StorageClass, UnlabeledStatement (..),
+                                      UnlabeledStatement (..),
                                       VarDeclaration (VarDeclaration))
 import           Language.C.Type     (CType (..))
 import           Lexer.Token         (Token (..), TokenType, tokenType)
@@ -19,7 +19,8 @@ import           Parser.Core         (Parser, consumeToken, expect, expectEOF,
 import           Parser.Expression   (parseExpression, parseIdentifier)
 import           Parser.Phase        (ParsedDeclaration (..), ParsedNode (..),
                                       ParserPhase)
-import           Parser.Specifier    (parseDeclarationSpecifiers)
+import           Parser.Specifier    (parseDeclarationSpecifiers,
+                                      parseTypeSpecifiers)
 
 parseProgram :: Parser (Program ParserPhase)
 parseProgram = Program <$> parseDeclarations <* expectEOF
@@ -34,16 +35,32 @@ parseDeclaration = do
     (typ, storageClass, _) <- parseDeclarationSpecifiers
     name <- parseIdentifier
     declaration <- peekToken >>= \case
-      Just token | tokenType token == Token.OpenParens -> Left <$> parseFunctionRest typ storageClass name
-      _ -> Right <$> parseVariableRest typ storageClass name
+      Just token | tokenType token == Token.OpenParens -> Left <$> parseFunctionRest
+      _ -> Right <$> parseVariableRest
     pure (typ, storageClass, name, declaration)
-  let annotation = ParsedDeclaration span' typ
   pure $ case declaration of
-    Left (params, body) -> FunDecl (FunctionDeclaration (annotation {parsedDeclarationType = FunctionType (map (const IntType) params) typ}) name params body storageClass)
-    Right initialiser -> VarDecl (VarDeclaration annotation name initialiser storageClass)
+    Left (params, body) ->
+      let (paramTypes, paramNames) = unzip params
+          funType = FunctionType paramTypes typ
+      in
+        FunDecl
+          (FunctionDeclaration
+            (ParsedDeclaration span' funType)
+            name
+            paramNames
+            body
+            storageClass)
 
-parseFunctionRest :: CType -> Maybe StorageClass -> Identifier -> Parser ([Identifier], Maybe (Block ParserPhase))
-parseFunctionRest _ _ _ = do
+    Right initialiser ->
+      VarDecl
+        (VarDeclaration
+          (ParsedDeclaration span' typ)
+          name
+          initialiser
+          storageClass)
+
+parseFunctionRest :: Parser ([(CType, Identifier)], Maybe (Block ParserPhase))
+parseFunctionRest = do
   _ <- expect Token.OpenParens
   params <- parseParameters
   _ <- expect Token.CloseParens
@@ -52,13 +69,19 @@ parseFunctionRest _ _ _ = do
     _ -> Just <$> parseBlock
   pure (params, body)
   where
+    parseParameters :: Parser [(CType, Identifier)]
     parseParameters =
       (expect (Token.Keyword Token.Void) $> [])
         <|> ((:) <$> parseParameter <*> many (expect Token.Comma *> parseParameter))
-    parseParameter = expect (Token.Keyword Token.Int) *> parseIdentifier
 
-parseVariableRest :: CType -> Maybe StorageClass -> Identifier -> Parser (Maybe (Exp ParserPhase))
-parseVariableRest _ _ _ = do
+    parseParameter :: Parser (CType, Identifier)
+    parseParameter = do
+      (typ, _span) <- parseTypeSpecifiers
+      name <- parseIdentifier
+      return (typ, name)
+
+parseVariableRest :: Parser (Maybe (Exp ParserPhase))
+parseVariableRest = do
   initialiser <- peekToken >>= \case
     Just token | tokenType token == Token.Equals -> consumeToken *> (Just <$> parseExpression)
     _ -> pure Nothing
@@ -79,7 +102,8 @@ parseBlockItem = startsDeclaration >>= \case
 
 startsDeclaration :: Parser Bool
 startsDeclaration = peekToken >>= \case
-  Just (Token (Token.Keyword keyword) _ _) -> pure (keyword `elem` [Token.Int, Token.Static, Token.Extern])
+  Just (Token (Token.Keyword keyword) _ _)
+    -> pure (keyword `elem` [Token.Int, Token.Long, Token.Static, Token.Extern])
   _ -> pure False
 
 parseStatement :: Parser (Statement ParserPhase)

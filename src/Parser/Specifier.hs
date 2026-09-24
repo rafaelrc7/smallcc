@@ -1,40 +1,69 @@
 module Parser.Specifier
   ( parseDeclarationSpecifiers,
+    parseTypeSpecifiers,
   )
 where
 
 import           Control.Applicative  (Alternative (..), some)
 import           Control.Monad.Except (throwError)
 import           Data.Functor         (($>))
+import           Data.List            (sort)
 import           Language.C.Source    (SourceSpan)
 import           Language.C.Syntax    (StorageClass (..))
-import           Language.C.Type      (CType (IntType))
+import           Language.C.Type      (CType (..), IntegerRank (..),
+                                       Signedness (..))
 import qualified Lexer.Token          as Token
 import           Parser.Core          (Parser, currentSpan, expect)
 import           Parser.Error         (ParserErrorKind (..), parserDiagnostic)
 
-data DeclarationSpecifier = TypeSpecifier | StorageSpecifier StorageClass
+data DeclarationSpecifier
+  = TypeSpecifier TypeSpecifier
+  | StorageSpecifier StorageClass
+  deriving (Show, Eq, Ord)
+
+data TypeSpecifier
+  = LongSpecifier
+  | IntSpecifier
+  deriving (Show, Eq, Ord)
+
+parseTypeSpecifier :: Parser TypeSpecifier
+parseTypeSpecifier =
+      (expect (Token.Keyword Token.Int) $> IntSpecifier)
+  <|> (expect (Token.Keyword Token.Long) $> LongSpecifier)
+
+parseStorageSpecifier :: Parser StorageClass
+parseStorageSpecifier =
+      (expect (Token.Keyword Token.Static) $> Static)
+  <|> (expect (Token.Keyword Token.Extern) $> Extern)
 
 parseDeclarationSpecifier :: Parser DeclarationSpecifier
 parseDeclarationSpecifier =
-  (expect (Token.Keyword Token.Int) $> TypeSpecifier)
-    <|> (expect (Token.Keyword Token.Static) $> StorageSpecifier Static)
-    <|> (expect (Token.Keyword Token.Extern) $> StorageSpecifier Extern)
+      TypeSpecifier <$> parseTypeSpecifier
+  <|> StorageSpecifier <$> parseStorageSpecifier
 
 parseDeclarationSpecifiers :: Parser (CType, Maybe StorageClass, SourceSpan)
 parseDeclarationSpecifiers = do
   span' <- currentSpan
-  specifiers <- some parseDeclarationSpecifier
-  typ <- normalizeType span' [() | TypeSpecifier <- specifiers]
+  specifiers <- sort <$> some parseDeclarationSpecifier
+  typ <- normalizeType span' [value | TypeSpecifier value <- specifiers]
   storage <- normalizeStorage span' [value | StorageSpecifier value <- specifiers]
   pure (typ, storage, span')
-  where
-    normalizeType :: SourceSpan -> [()] -> Parser CType
-    normalizeType span' [] = throwError (parserDiagnostic (Just span') MissingTypeSpecifier)
-    normalizeType _ [_] = pure IntType
-    normalizeType span' _ = throwError (parserDiagnostic (Just span') InvalidTypeSpecifier)
 
-    normalizeStorage :: SourceSpan -> [StorageClass] -> Parser (Maybe StorageClass)
-    normalizeStorage _ [] = pure Nothing
-    normalizeStorage _ [value] = pure (Just value)
-    normalizeStorage span' _ = throwError (parserDiagnostic (Just span') InvalidStorageClassSpecifier)
+parseTypeSpecifiers :: Parser (CType, SourceSpan)
+parseTypeSpecifiers = do
+  span' <- currentSpan
+  specifiers <- sort <$> some parseTypeSpecifier
+  typ <- normalizeType span' specifiers
+  pure (typ, span')
+
+normalizeType :: SourceSpan -> [TypeSpecifier] -> Parser CType
+normalizeType span' [] = throwError (parserDiagnostic (Just span') MissingTypeSpecifier)
+normalizeType _ [IntSpecifier] = return $ IntegerType IntRank Signed
+normalizeType _ [LongSpecifier] = return $ IntegerType LongRank Signed
+normalizeType _ [LongSpecifier, IntSpecifier] = return $ IntegerType LongRank Signed
+normalizeType span' _ = throwError (parserDiagnostic (Just span') InvalidTypeSpecifier)
+
+normalizeStorage :: SourceSpan -> [StorageClass] -> Parser (Maybe StorageClass)
+normalizeStorage _ [] = pure Nothing
+normalizeStorage _ [value] = pure (Just value)
+normalizeStorage span' _ = throwError (parserDiagnostic (Just span') InvalidStorageClassSpecifier)

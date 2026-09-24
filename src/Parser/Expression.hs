@@ -10,8 +10,8 @@ where
 import           Control.Applicative  (Alternative (..), many)
 import           Control.Monad.Except (throwError)
 import           Data.Functor         (($>))
-import           Data.Int             (Int32)
-import           Language.C.Constant  (Constant (CInt))
+import           Data.Int             (Int32, Int64)
+import           Language.C.Constant  (CIntegerConstant (..), Constant (..))
 import           Language.C.Name      (Identifier)
 import           Language.C.Source    (SourceSpan (..))
 import           Language.C.Syntax    (AssignmentOperator (..),
@@ -107,7 +107,7 @@ parsePostfixExpression = parsePrimaryExpression >>= consumePostfix
 parsePrimaryExpression :: Parser (Exp ParserPhase)
 parsePrimaryExpression = peekToken >>= \case
   Just (Token (Token.Identifier _) _ _) -> parseNameExpression
-  Just (Token (Token.Constant _) _ _) -> parseConstant
+  Just (Token (Token.IntegerConstant _ _) _ _) -> parseConstant
   _ -> expect Token.OpenParens *> parseExpression <* expect Token.CloseParens
   where
     parseNameExpression = do
@@ -135,8 +135,15 @@ parsePrimaryExpression = peekToken >>= \case
 
 parseIntegerConstant :: Parser Constant
 parseIntegerConstant = peekToken >>= \case
-  Just token@(Token (Token.Constant value) _ _)
-    | value >= toInteger (minBound :: Int32) && value <= toInteger (maxBound :: Int32) -> consumeToken $> CInt (fromInteger value)
+  Just token@(Token (Token.IntegerConstant value (Just Token.IntegerLongSuffix)) _ _)
+    | value <= toInteger (maxBound :: Int64) ->
+        consumeToken $> IntegerConstant (CLong (fromInteger value))
+    | otherwise -> throwError (parserDiagnostic (Just (tokenSpan token)) (IntegerConstantOutOfRange value))
+  Just token@(Token (Token.IntegerConstant value Nothing) _ _)
+    | value <= toInteger (maxBound :: Int32) ->
+        consumeToken $> IntegerConstant (CInt (fromInteger value))
+    | value <= toInteger (maxBound :: Int64) ->
+        consumeToken $> IntegerConstant (CLong (fromInteger value))
     | otherwise -> throwError (parserDiagnostic (Just (tokenSpan token)) (IntegerConstantOutOfRange value))
   Just token -> throwError (unexpectedToken "<constant>" token)
   Nothing -> throwError (unexpectedEOF "<constant>")
@@ -178,6 +185,7 @@ expressionSpan (Binary annotation _ _ _)      = parsedNodeSpan annotation
 expressionSpan (Assignment annotation _ _ _)  = parsedNodeSpan annotation
 expressionSpan (Conditional annotation _ _ _) = parsedNodeSpan annotation
 expressionSpan (FunctionCall annotation _ _)  = parsedNodeSpan annotation
+expressionSpan (Cast annotation _ _)          = parsedNodeSpan annotation
 
 through :: SourceSpan -> SourceSpan -> SourceSpan
 through (SourceSpan start _) (SourceSpan _ end) = SourceSpan start end

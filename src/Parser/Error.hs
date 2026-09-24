@@ -54,7 +54,7 @@ prettyKind (UnexpectedToken expected Nothing) = "Expected " <> printExpectedSet 
 prettyKind MissingTypeSpecifier = "Missing type specifier"
 prettyKind InvalidTypeSpecifier = "Invalid type specifier"
 prettyKind InvalidStorageClassSpecifier = "Invalid storage class specifier"
-prettyKind (IntegerConstantOutOfRange value) = "Integer constant is out of range for int: " <> Text.pack (show value)
+prettyKind (IntegerConstantOutOfRange value) = "Integer constant is out of range: " <> Text.pack (show value)
 
 printExpectedSet :: Set Text -> Text
 printExpectedSet expected

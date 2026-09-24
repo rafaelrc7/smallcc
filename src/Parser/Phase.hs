@@ -11,9 +11,10 @@ module Parser.Phase (
 )
 where
 
-import           Language.C.Source (HasSourceSpan (..), SourceSpan)
-import           Language.C.Syntax (Exp, ExtensionPoint (..), X)
-import           Language.C.Type   (CType)
+import           Language.C.Annotation (HasType (..))
+import           Language.C.Source     (HasSourceSpan (..), SourceSpan)
+import           Language.C.Syntax     (Exp, ExtensionPoint (..), X)
+import           Language.C.Type       (CType)
 
 data Parsed
 
@@ -31,9 +32,14 @@ data ParsedDeclaration = ParsedDeclaration
 instance HasSourceSpan ParsedNode where
   getSourceSpan  :: ParsedNode -> SourceSpan
   getSourceSpan = parsedNodeSpan
+
 instance HasSourceSpan ParsedDeclaration where
   getSourceSpan :: ParsedDeclaration -> SourceSpan
   getSourceSpan = parsedDeclarationSpan
+
+instance HasType ParsedDeclaration where
+  getType :: ParsedDeclaration -> CType
+  getType = parsedDeclarationType
 
 type instance X Parsed point = ParserX point
 

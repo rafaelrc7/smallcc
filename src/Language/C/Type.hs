@@ -1,36 +1,46 @@
+{-# LANGUAGE InstanceSigs      #-}
+{-# LANGUAGE OverloadedStrings #-}
+
 module Language.C.Type
   ( CType (..),
-    TypeSize (..),
-    TypeRank (..),
+    IntegerRank (..),
     Signedness (..),
+    TypeSize (..),
     typeSize,
-    typeRank,
     typeSignedness,
   )
 where
+import           Data.Text (Text)
+import qualified Data.Text as T
+import           Pretty    (PrettyPrinter (..))
 
 data CType
-  = IntType
+  = IntegerType IntegerRank Signedness
   | FunctionType [CType] CType
-  deriving (Show, Eq, Ord)
-
-newtype TypeSize = TypeSize {typeSizeBytes :: Integer}
-  deriving (Show, Eq, Ord)
-
-newtype TypeRank = TypeRank {typeRankValue :: Integer}
   deriving (Show, Eq, Ord)
 
 data Signedness = Signed | Unsigned
   deriving (Show, Eq, Ord)
 
-typeSize :: CType -> Maybe TypeSize
-typeSize IntType         = Just (TypeSize 4)
-typeSize FunctionType {} = Nothing
+data IntegerRank = IntRank | LongRank
+  deriving (Show, Eq, Ord)
 
-typeRank :: CType -> Maybe TypeRank
-typeRank IntType         = Just (TypeRank 1)
-typeRank FunctionType {} = Nothing
+newtype TypeSize = TypeSize {typeSizeBytes :: Integer}
+  deriving (Show, Eq, Ord)
+
+typeSize :: CType -> Maybe TypeSize
+typeSize (IntegerType IntRank _)  = Just (TypeSize 4)
+typeSize (IntegerType LongRank _) = Just (TypeSize 8)
+typeSize FunctionType {}          = Nothing
 
 typeSignedness :: CType -> Maybe Signedness
-typeSignedness IntType         = Just Signed
-typeSignedness FunctionType {} = Nothing
+typeSignedness (IntegerType _ signedness) = Just signedness
+typeSignedness FunctionType {}            = Nothing
+
+instance PrettyPrinter CType where
+  pretty :: CType -> Text
+  pretty (IntegerType IntRank Signed)    = "int"
+  pretty (IntegerType IntRank Unsigned)  = "unsigned int"
+  pretty (IntegerType LongRank Signed)   = "long int"
+  pretty (IntegerType LongRank Unsigned) = "unsigned long int"
+  pretty (FunctionType params ret) = pretty ret <> " ()" <> "(" <> T.intercalate ", " (map pretty params) <> ")"
