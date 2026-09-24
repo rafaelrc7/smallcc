@@ -1,29 +1,32 @@
-{-# LANGUAGE DataKinds #-}
-{-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE DataKinds         #-}
+{-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
 
 module Semantic.IdentifierResolution (resolveIdentifiers) where
 
-import Control.Applicative (asum)
-import Control.Monad.Except (Except, MonadError (throwError), runExcept)
-import Control.Monad.State.Strict (StateT, evalStateT, gets, modify')
-import Data.Map (Map)
-import qualified Data.Map as Map
-import qualified Data.Text as Text
-import Language.C.Name (Identifier (..))
-import Language.C.Syntax
-import Numeric.Natural (Natural)
-import Parser.Phase (Parsed)
-import SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..), semanticError)
-import SemanticAnalyzer.Phase (NamesResolved)
+import           Control.Applicative        (asum)
+import           Control.Monad.Except       (Except, MonadError (throwError),
+                                             runExcept)
+import           Control.Monad.State.Strict (StateT, evalStateT, gets, modify')
+import           Data.Map                   (Map)
+import qualified Data.Map                   as Map
+import qualified Data.Text                  as Text
+import           Language.C.Name            (Identifier (..))
+import           Language.C.Syntax
+import           Numeric.Natural            (Natural)
+import           Parser.Phase               (Parsed)
+import           SemanticAnalyzer.Error     (SemanticError,
+                                             SemanticErrorKind (..),
+                                             semanticError)
+import           SemanticAnalyzer.Phase     (NamesResolved)
 
 data Binding = Binding Identifier Bool
 
 data ResolutionState = ResolutionState
-  { currentScope :: Map Identifier Binding,
+  { currentScope    :: Map Identifier Binding,
     enclosingScopes :: [Map Identifier Binding],
-    nextUnique :: Natural,
+    nextUnique      :: Natural,
     currentFunction :: Maybe Identifier
   }
 
@@ -122,12 +125,12 @@ resolveUnlabeled statement = case statement of
 
 resolveForInit initial = case initial of
   InitDecl declaration -> InitDecl <$> resolveVariable False declaration
-  InitExp expression -> InitExp <$> traverse resolveExpression expression
+  InitExp expression   -> InitExp <$> traverse resolveExpression expression
 
 resolveLabel label = case label of
-  Label annotation name -> pure (Label annotation name)
+  Label annotation name      -> pure (Label annotation name)
   Case annotation expression -> Case annotation <$> resolveExpression expression
-  Default annotation -> pure (Default annotation)
+  Default annotation         -> pure (Default annotation)
 
 resolveExpression expression = case expression of
   Constant annotation value -> pure (Constant annotation value)

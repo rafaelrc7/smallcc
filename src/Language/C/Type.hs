@@ -24,13 +24,13 @@ data Signedness = Signed | Unsigned
   deriving (Show, Eq, Ord)
 
 typeSize :: CType -> Maybe TypeSize
-typeSize IntType = Just (TypeSize 4)
+typeSize IntType         = Just (TypeSize 4)
 typeSize FunctionType {} = Nothing
 
 typeRank :: CType -> Maybe TypeRank
-typeRank IntType = Just (TypeRank 1)
+typeRank IntType         = Just (TypeRank 1)
 typeRank FunctionType {} = Nothing
 
 typeSignedness :: CType -> Maybe Signedness
-typeSignedness IntType = Just Signed
+typeSignedness IntType         = Just Signed
 typeSignedness FunctionType {} = Nothing

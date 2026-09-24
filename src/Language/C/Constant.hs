@@ -2,10 +2,10 @@
 
 module Language.C.Constant (Constant (..), constantType) where
 
-import Data.Int (Int32)
-import qualified Data.Text as T
-import Language.C.Type (CType (IntType))
-import Pretty (PrettyPrinter (..))
+import           Data.Int        (Int32)
+import qualified Data.Text       as T
+import           Language.C.Type (CType (IntType))
+import           Pretty          (PrettyPrinter (..))
 
 newtype Constant = CInt Int32
   deriving (Show, Eq, Ord)

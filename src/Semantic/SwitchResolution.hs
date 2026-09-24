@@ -3,16 +3,20 @@
 
 module Semantic.SwitchResolution (resolveSwitches) where
 
-import Control.Monad.Except (MonadError (throwError), runExcept)
-import Control.Monad.State.Strict (evalStateT, gets, modify')
-import Data.Map (Map)
-import qualified Data.Map as Map
-import Language.C.Annotation (Annotated (..))
-import Language.C.Name (LabelName)
-import Language.C.Syntax
-import Semantic.ConstantEvaluation (evaluateConstant)
-import SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..), semanticError)
-import SemanticAnalyzer.Phase (ControlFlowResolved, SwitchLabel (..), SwitchResolved)
+import           Control.Monad.Except        (MonadError (throwError),
+                                              runExcept)
+import           Control.Monad.State.Strict  (evalStateT, gets, modify')
+import           Data.Map                    (Map)
+import qualified Data.Map                    as Map
+import           Language.C.Annotation       (Annotated (..))
+import           Language.C.Name             (LabelName)
+import           Language.C.Syntax
+import           Semantic.ConstantEvaluation (evaluateConstant)
+import           SemanticAnalyzer.Error      (SemanticError,
+                                              SemanticErrorKind (..),
+                                              semanticError)
+import           SemanticAnalyzer.Phase      (ControlFlowResolved,
+                                              SwitchLabel (..), SwitchResolved)
 
 newtype SwitchState = SwitchState {currentLabels :: Maybe (Map SwitchLabel LabelName)}
 resolveSwitches :: Program ControlFlowResolved -> Either SemanticError (Program SwitchResolved)
@@ -63,7 +67,7 @@ resolveUnlabeled statement = case statement of
 
 resolveForInit initial = case initial of
   InitDecl declaration -> InitDecl <$> resolveVariable declaration
-  InitExp expression -> InitExp <$> traverse resolveExpression expression
+  InitExp expression   -> InitExp <$> traverse resolveExpression expression
 
 resolveLabel label = case label of
   Label annotation name -> pure (Label annotation name)

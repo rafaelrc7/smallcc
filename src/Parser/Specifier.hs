@@ -3,15 +3,15 @@ module Parser.Specifier
   )
 where
 
-import Control.Applicative (Alternative (..), some)
-import Control.Monad.Except (throwError)
-import Data.Functor (($>))
-import Language.C.Source (SourceSpan)
-import Language.C.Type (CType (IntType))
-import qualified Lexer.Token as Token
-import Parser.Core (Parser, currentSpan, expect)
-import Parser.Error (ParserErrorKind (..), parserDiagnostic)
-import Language.C.Syntax (StorageClass (..))
+import           Control.Applicative  (Alternative (..), some)
+import           Control.Monad.Except (throwError)
+import           Data.Functor         (($>))
+import           Language.C.Source    (SourceSpan)
+import           Language.C.Syntax    (StorageClass (..))
+import           Language.C.Type      (CType (IntType))
+import qualified Lexer.Token          as Token
+import           Parser.Core          (Parser, currentSpan, expect)
+import           Parser.Error         (ParserErrorKind (..), parserDiagnostic)
 
 data DeclarationSpecifier = TypeSpecifier | StorageSpecifier StorageClass
 

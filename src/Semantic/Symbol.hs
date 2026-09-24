@@ -7,16 +7,16 @@ module Semantic.Symbol
   )
 where
 
-import Data.Map (Map)
-import qualified Data.Map as Map
-import Language.C.Constant (Constant)
-import Language.C.Name (Identifier)
-import Language.C.Type (CType)
+import           Data.Map            (Map)
+import qualified Data.Map            as Map
+import           Language.C.Constant (Constant)
+import           Language.C.Name     (Identifier)
+import           Language.C.Type     (CType)
 
 type SymbolTable = Map Identifier Symbol
 
 data Symbol = Symbol
-  { symbolType :: CType,
+  { symbolType  :: CType,
     symbolAttrs :: IdentifierAttrs
   }
   deriving (Show, Eq)

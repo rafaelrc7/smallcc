@@ -7,24 +7,29 @@ module Semantic.TypeChecking
   )
 where
 
-import Control.Monad (when)
-import Control.Monad.Except (MonadError (throwError), runExcept)
-import Control.Monad.State.Strict (gets, modify', runStateT)
-import qualified Data.Map as Map
-import Data.Maybe (isJust)
-import Language.C.Annotation (HasType (getType), Typed (..), ValueCategory (..))
-import Language.C.Constant (Constant (CInt), constantType)
-import Language.C.Syntax
-import Language.C.Type (CType (..))
-import Parser.Phase (ParsedDeclaration (parsedDeclarationType), ParsedNode)
-import Semantic.ConstantEvaluation (evaluateConstant)
-import Semantic.Symbol
-import SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..), semanticError)
-import SemanticAnalyzer.Phase (SwitchResolved, TypeChecked)
+import           Control.Monad               (when)
+import           Control.Monad.Except        (MonadError (throwError),
+                                              runExcept)
+import           Control.Monad.State.Strict  (gets, modify', runStateT)
+import qualified Data.Map                    as Map
+import           Data.Maybe                  (isJust)
+import           Language.C.Annotation       (HasType (getType), Typed (..),
+                                              ValueCategory (..))
+import           Language.C.Constant         (Constant (CInt), constantType)
+import           Language.C.Syntax
+import           Language.C.Type             (CType (..))
+import           Parser.Phase                (ParsedDeclaration (parsedDeclarationType),
+                                              ParsedNode)
+import           Semantic.ConstantEvaluation (evaluateConstant)
+import           Semantic.Symbol
+import           SemanticAnalyzer.Error      (SemanticError,
+                                              SemanticErrorKind (..),
+                                              semanticError)
+import           SemanticAnalyzer.Phase      (SwitchResolved, TypeChecked)
 
 data TypeCheckResult p = TypeCheckResult
   { typedProgram :: Program p,
-    symbolTable :: SymbolTable
+    symbolTable  :: SymbolTable
   }
 
 typeCheck :: Program SwitchResolved -> Either SemanticError (TypeCheckResult TypeChecked)
@@ -105,7 +110,7 @@ checkLocalVariable (VarDeclaration annotation name initialiser storage) = do
         Just (Symbol oldType _) -> when (oldType /= declared) (throwError (semanticError annotation IncompatibleTypes))
     Just Static -> do
       initial <- case initialiser of
-        Nothing -> pure (Initial (CInt 0))
+        Nothing         -> pure (Initial (CInt 0))
         Just expression -> Initial <$> constantOrError expression
       addSymbol name (Symbol declared (StaticAttrs initial False))
   initialiser' <- traverse checkExpression initialiser
@@ -160,9 +165,9 @@ checkForInit initial = case initial of
   InitExp expression -> InitExp <$> traverse checkExpression expression
 
 checkLabel label = case label of
-  Label annotation name -> pure (Label annotation name)
+  Label annotation name    -> pure (Label annotation name)
   Case annotation constant -> pure (Case annotation constant)
-  Default annotation -> pure (Default annotation)
+  Default annotation       -> pure (Default annotation)
 
 checkExpression expression = case expression of
   Constant annotation value -> pure (Constant (Typed annotation (constantType value) RValue) value)
@@ -175,7 +180,7 @@ checkExpression expression = case expression of
     operand' <- checkExpression operand
     case operator of
       UnaryAssignmentOperator _ -> requireLValue annotation operand'
-      _ -> pure ()
+      _                         -> pure ()
     pure (Unary (Typed annotation (getExpressionType operand') RValue) operator operand')
   Binary annotation operator left right -> do
     left' <- checkExpression left
@@ -223,20 +228,20 @@ expressionCategory expression = typedValueCategory (typedExpressionAnnotation ex
 
 typedExpressionAnnotation :: Exp TypeChecked -> Typed ParsedNode
 typedExpressionAnnotation expression = case expression of
-  Constant annotation _ -> annotation
-  Var annotation _ -> annotation
-  Unary annotation _ _ -> annotation
-  Binary annotation _ _ _ -> annotation
-  Assignment annotation _ _ _ -> annotation
+  Constant annotation _        -> annotation
+  Var annotation _             -> annotation
+  Unary annotation _ _         -> annotation
+  Binary annotation _ _ _      -> annotation
+  Assignment annotation _ _ _  -> annotation
   Conditional annotation _ _ _ -> annotation
-  FunctionCall annotation _ _ -> annotation
+  FunctionCall annotation _ _  -> annotation
 
 switchExpressionAnnotation :: Exp SwitchResolved -> ParsedNode
 switchExpressionAnnotation expression = case expression of
-  Constant annotation _ -> annotation
-  Var annotation _ -> annotation
-  Unary annotation _ _ -> annotation
-  Binary annotation _ _ _ -> annotation
-  Assignment annotation _ _ _ -> annotation
+  Constant annotation _        -> annotation
+  Var annotation _             -> annotation
+  Unary annotation _ _         -> annotation
+  Binary annotation _ _ _      -> annotation
+  Assignment annotation _ _ _  -> annotation
   Conditional annotation _ _ _ -> annotation
-  FunctionCall annotation _ _ -> annotation
+  FunctionCall annotation _ _  -> annotation

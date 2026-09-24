@@ -1,24 +1,24 @@
 module Tacky.IR where
 
-import Data.Map (Map)
-import Language.C.Constant (Constant)
-import Language.C.Name (Identifier, LabelName, TemporaryId)
-import Language.C.Type (CType)
+import           Data.Map            (Map)
+import           Language.C.Constant (Constant)
+import           Language.C.Name     (Identifier, LabelName, TemporaryId)
+import           Language.C.Type     (CType)
 
 newtype Program = Program [TopLevel]
   deriving (Show)
 
 data TopLevel
   = Function
-      { functionName :: Identifier,
+      { functionName     :: Identifier,
         functionIsGlobal :: Bool,
-        functionParams :: [Identifier],
-        functionBody :: [Instruction]
+        functionParams   :: [Identifier],
+        functionBody     :: [Instruction]
       }
   | StaticVariable
-      { staticVarName :: Identifier,
+      { staticVarName     :: Identifier,
         staticVarIsGlobal :: Bool,
-        staticVarInit :: Constant
+        staticVarInit     :: Constant
       }
   deriving (Show)
 
@@ -52,7 +52,7 @@ data ValueName = NamedValue Identifier | TemporaryValue TemporaryId
 type SymbolTable = Map ValueName Symbol
 
 data Symbol = Symbol
-  { symbolType :: CType,
+  { symbolType       :: CType,
     symbolAttributes :: SymbolAttributes
   }
   deriving (Show, Eq)

@@ -1,24 +1,27 @@
-{-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
 
 module Semantic.GotoResolution (resolveGotos) where
 
-import Control.Monad.Except (MonadError (throwError), runExcept)
-import Control.Monad.State.Strict (evalStateT, gets, modify')
-import Data.Map (Map)
-import qualified Data.Map as Map
-import qualified Data.Text as Text
-import Language.C.Annotation (Annotated (..))
-import Language.C.Name (Identifier (..), LabelName (..), identifierText)
-import Language.C.Syntax
-import Numeric.Natural (Natural)
-import SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..), semanticError)
-import SemanticAnalyzer.Phase (GotosResolved, NamesResolved)
+import           Control.Monad.Except       (MonadError (throwError), runExcept)
+import           Control.Monad.State.Strict (evalStateT, gets, modify')
+import           Data.Map                   (Map)
+import qualified Data.Map                   as Map
+import qualified Data.Text                  as Text
+import           Language.C.Annotation      (Annotated (..))
+import           Language.C.Name            (Identifier (..), LabelName (..),
+                                             identifierText)
+import           Language.C.Syntax
+import           Numeric.Natural            (Natural)
+import           SemanticAnalyzer.Error     (SemanticError,
+                                             SemanticErrorKind (..),
+                                             semanticError)
+import           SemanticAnalyzer.Phase     (GotosResolved, NamesResolved)
 
 data GotoState = GotoState
-  { labels :: Map Identifier LabelName,
-    nextLabel :: Natural,
+  { labels       :: Map Identifier LabelName,
+    nextLabel    :: Natural,
     functionName :: Maybe Identifier
   }
 
@@ -51,7 +54,7 @@ collectBlockItem item = case item of
 
 collectStatement statement = case statement of
   LabeledStatement label body -> collectLabel label >> collectStatement body
-  UnlabeledStatement body -> collectUnlabeled body
+  UnlabeledStatement body     -> collectUnlabeled body
 
 collectLabel label = case label of
   Label annotation name -> do
@@ -118,7 +121,7 @@ resolveUnlabeled statement = case statement of
 
 resolveForInit initial = case initial of
   InitDecl declaration -> InitDecl <$> resolveVariable declaration
-  InitExp expression -> InitExp <$> traverse resolveExpression expression
+  InitExp expression   -> InitExp <$> traverse resolveExpression expression
 
 resolveExpression expression = case expression of
   Constant annotation value -> pure (Constant annotation value)

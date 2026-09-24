@@ -2,9 +2,9 @@
 
 module Assembly.IR where
 
-import Data.Int (Int32)
-import Language.C.Name (Identifier, LabelName)
-import Tacky.IR (ValueName)
+import           Data.Int        (Int32)
+import           Language.C.Name (Identifier, LabelName)
+import           Tacky.IR        (ValueName)
 
 data Width = Byte | Longword | Quadword
   deriving (Show, Eq)
@@ -66,5 +66,5 @@ data Register = AX | CX | DX | DI | SI | R8 | R9 | R10 | R11
 
 isMemoryOperand :: Operand -> Bool
 isMemoryOperand Stack {} = True
-isMemoryOperand Data {} = True
-isMemoryOperand _ = False
+isMemoryOperand Data {}  = True
+isMemoryOperand _        = False

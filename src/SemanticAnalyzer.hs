@@ -1,11 +1,11 @@
 module SemanticAnalyzer where
 
-import           Language.C.Syntax       (Program)
-import           Parser.Phase            (ParserPhase)
-import           Semantic.Pipeline       (TypeCheckResult (..), analyze)
-import           Semantic.Symbol         (SymbolTable)
-import           SemanticAnalyzer.Error  (SemanticError)
-import           SemanticAnalyzer.Phase  (TypeCheckingPhase)
+import           Language.C.Syntax      (Program)
+import           Parser.Phase           (ParserPhase)
+import           Semantic.Pipeline      (TypeCheckResult (..), analyze)
+import           Semantic.Symbol        (SymbolTable)
+import           SemanticAnalyzer.Error (SemanticError)
+import           SemanticAnalyzer.Phase (TypeCheckingPhase)
 
 data SemanticResult = SemanticResult
   { semanticProgram :: Program TypeCheckingPhase,

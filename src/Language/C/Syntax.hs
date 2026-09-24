@@ -10,13 +10,13 @@
 
 module Language.C.Syntax where
 
-import           Data.Text       (Text)
-import qualified Data.Text       as T
-import           GHC.Types       (Constraint, Type)
+import           Data.Text           (Text)
+import qualified Data.Text           as T
+import           GHC.Types           (Constraint, Type)
 import           Language.C.Constant (Constant (..))
-import           Language.C.Name (Identifier, identifierText)
-import           Numeric.Natural (Natural)
-import           Pretty          (PrettyPrinter (..), identLines, (<+>))
+import           Language.C.Name     (Identifier, identifierText)
+import           Numeric.Natural     (Natural)
+import           Pretty              (PrettyPrinter (..), identLines, (<+>))
 
 -- AST Definition --
 

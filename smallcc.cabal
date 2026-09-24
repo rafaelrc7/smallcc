@@ -86,22 +86,22 @@ library
     Lexer.Error
     Lexer.Scanner
     Lexer.Token
-    Parser.Error
     Parser.Core
+    Parser.Error
     Parser.Expression
     Parser.Grammar
     Parser.Phase
     Parser.Specifier
-    SemanticAnalyzer.Error
-    SemanticAnalyzer.Phase
     Semantic.ConstantEvaluation
     Semantic.ControlFlowResolution
     Semantic.GotoResolution
     Semantic.IdentifierResolution
     Semantic.Pipeline
-    Semantic.Symbol
     Semantic.SwitchResolution
+    Semantic.Symbol
     Semantic.TypeChecking
+    SemanticAnalyzer.Error
+    SemanticAnalyzer.Phase
     Tacky.IR
     Tacky.Lower
 

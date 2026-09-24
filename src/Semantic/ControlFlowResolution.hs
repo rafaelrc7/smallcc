@@ -1,24 +1,27 @@
-{-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
 
 module Semantic.ControlFlowResolution (resolveControlFlow) where
 
-import Control.Monad.Except (MonadError (throwError), runExcept)
-import Control.Monad.State.Strict (evalStateT, gets, modify')
-import qualified Data.Text as Text
-import Language.C.Annotation (Annotated (..))
-import Language.C.Name (Identifier, LabelName (..), identifierText)
-import Language.C.Syntax
-import Numeric.Natural (Natural)
-import SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..), semanticError)
-import SemanticAnalyzer.Phase (ControlFlowResolved, GotosResolved)
+import           Control.Monad.Except       (MonadError (throwError), runExcept)
+import           Control.Monad.State.Strict (evalStateT, gets, modify')
+import qualified Data.Text                  as Text
+import           Language.C.Annotation      (Annotated (..))
+import           Language.C.Name            (Identifier, LabelName (..),
+                                             identifierText)
+import           Language.C.Syntax
+import           Numeric.Natural            (Natural)
+import           SemanticAnalyzer.Error     (SemanticError,
+                                             SemanticErrorKind (..),
+                                             semanticError)
+import           SemanticAnalyzer.Phase     (ControlFlowResolved, GotosResolved)
 
 data Enclosing = Loop LabelName | SwitchContext LabelName
 
 data ControlState = ControlState
-  { enclosing :: [Enclosing],
-    nextLabel :: Natural,
+  { enclosing    :: [Enclosing],
+    nextLabel    :: Natural,
     functionName :: Maybe Identifier
   }
 
@@ -95,7 +98,7 @@ resolveUnlabeled statement = case statement of
     contexts <- gets enclosing
     case firstLoop contexts of
       Just label -> pure (Continue (Annotated annotation label))
-      Nothing -> throwError (semanticError annotation StatementOutsideLoop)
+      Nothing    -> throwError (semanticError annotation StatementOutsideLoop)
   Break annotation -> do
     contexts <- gets enclosing
     case contexts of
@@ -105,13 +108,13 @@ resolveUnlabeled statement = case statement of
   Return annotation expression -> Return annotation <$> resolveExpression expression
   Null annotation -> pure (Null annotation)
   where
-    firstLoop [] = Nothing
+    firstLoop []               = Nothing
     firstLoop (Loop label : _) = Just label
-    firstLoop (_ : rest) = firstLoop rest
+    firstLoop (_ : rest)       = firstLoop rest
 
 resolveForInit initial = case initial of
   InitDecl declaration -> InitDecl <$> resolveVariable declaration
-  InitExp expression -> InitExp <$> traverse resolveExpression expression
+  InitExp expression   -> InitExp <$> traverse resolveExpression expression
 
 resolveExpression expression = case expression of
   Constant annotation value -> pure (Constant annotation value)
