@@ -8,6 +8,8 @@ module Language.C.Type
     TypeSize (..),
     typeSize,
     typeSignedness,
+    isIntegerType,
+    getCommonType,
   )
 where
 import           Data.Text (Text)
@@ -19,14 +21,24 @@ data CType
   | FunctionType [CType] CType
   deriving (Show, Eq, Ord)
 
-data Signedness = Signed | Unsigned
+data Signedness = Unsigned | Signed
   deriving (Show, Eq, Ord)
 
-data IntegerRank = IntRank | LongRank
-  deriving (Show, Eq, Ord)
+data IntegerRank
+  = IntRank
+  | LongRank
+  deriving (Show, Eq, Ord, Enum, Bounded)
 
 newtype TypeSize = TypeSize {typeSizeBytes :: Integer}
   deriving (Show, Eq, Ord)
+
+instance PrettyPrinter CType where
+  pretty :: CType -> Text
+  pretty (IntegerType IntRank Signed)    = "int"
+  pretty (IntegerType IntRank Unsigned)  = "unsigned int"
+  pretty (IntegerType LongRank Signed)   = "long int"
+  pretty (IntegerType LongRank Unsigned) = "unsigned long int"
+  pretty (FunctionType params ret) = pretty ret <> " ()" <> "(" <> T.intercalate ", " (map pretty params) <> ")"
 
 typeSize :: CType -> Maybe TypeSize
 typeSize (IntegerType IntRank _)  = Just (TypeSize 4)
@@ -37,10 +49,15 @@ typeSignedness :: CType -> Maybe Signedness
 typeSignedness (IntegerType _ signedness) = Just signedness
 typeSignedness FunctionType {}            = Nothing
 
-instance PrettyPrinter CType where
-  pretty :: CType -> Text
-  pretty (IntegerType IntRank Signed)    = "int"
-  pretty (IntegerType IntRank Unsigned)  = "unsigned int"
-  pretty (IntegerType LongRank Signed)   = "long int"
-  pretty (IntegerType LongRank Unsigned) = "unsigned long int"
-  pretty (FunctionType params ret) = pretty ret <> " ()" <> "(" <> T.intercalate ", " (map pretty params) <> ")"
+isIntegerType :: CType -> Bool
+isIntegerType (IntegerType _ _) = True
+isIntegerType _                 = False
+
+getCommonType :: CType -> CType -> Maybe CType
+getCommonType typ1 typ2 | typ1 == typ2 =
+  Just typ1
+getCommonType (IntegerType r1 s1) (IntegerType r2 s2) =
+  Just $ IntegerType (max r1 r2) (max s1 s2)
+getCommonType _ _ =
+  Nothing
+

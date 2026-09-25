@@ -32,7 +32,7 @@ import           Language.C.Constant   (Constant)
 import           Language.C.Name       (LabelName)
 import           Language.C.Syntax     (Exp, ExtensionPoint (..), X,
                                         XAssignment, XBinary, XBreak, XCase,
-                                        XCaseV, XConditional, XConstant,
+                                        XCaseV, XCast, XConditional, XConstant,
                                         XContinue, XDefault, XDoWhile, XFor,
                                         XFunDecl, XFunctionCall, XGoto, XLabel,
                                         XSwitch, XUnary, XVar, XVarDecl, XWhile)
@@ -83,6 +83,7 @@ type family SwitchResolvedX point where
 type instance X TypeChecked point = TypeCheckedX point
 type family TypeCheckedX point where
   TypeCheckedX 'AtExpression = Typed (SwitchResolvedX 'AtExpression)
+  TypeCheckedX 'AtCast = Typed (SwitchResolvedX 'AtCast)
   TypeCheckedX 'AtConstant = Typed (SwitchResolvedX 'AtConstant)
   TypeCheckedX 'AtVar = Typed (SwitchResolvedX 'AtVar)
   TypeCheckedX 'AtUnary = Typed (SwitchResolvedX 'AtUnary)
@@ -95,7 +96,7 @@ type family TypeCheckedX point where
   TypeCheckedX point = SwitchResolvedX point
 
 type TypedExpressions p =
-  ( HasType (XConstant p), HasType (XVar p), HasType (XUnary p),
+  ( HasType (XConstant p), HasType (XCast p), HasType (XVar p), HasType (XUnary p),
     HasType (XBinary p), HasType (XAssignment p), HasType (XConditional p),
     HasType (XFunctionCall p)
   )

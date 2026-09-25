@@ -32,16 +32,31 @@ data Instruction
   | JumpIfNotZero Value LabelName
   | Label LabelName
   | FunCall Identifier [Value] Value
+  | SignExtend Value Value
+  | Truncate Value Value
   deriving (Show)
 
 data UnaryOperator = Complement | Negate | Not
   deriving (Show)
 
 data BinaryOperator
-  = BitOr | BitXOR | BitAnd | EqualsTo | NotEqualsTo | Less | LessOrEqual
-  | Greater | GreaterOrEqual | BitShiftLeft | BitShiftRight | Add | Subtract
-  | Multiply | Divide | Remainder
-  deriving (Show)
+  = BitOr
+  | BitXOR
+  | BitAnd
+  | EqualsTo
+  | NotEqualsTo
+  | Less
+  | LessOrEqual
+  | Greater
+  | GreaterOrEqual
+  | BitShiftLeft
+  | BitShiftRight
+  | Add
+  | Subtract
+  | Multiply
+  | Divide
+  | Remainder
+  deriving (Show, Eq, Ord)
 
 data Value = Constant Constant | Variable ValueName
   deriving (Show, Eq, Ord)

@@ -131,3 +131,4 @@ resolveExpression expression = case expression of
   Assignment annotation left operator right -> Assignment annotation <$> resolveExpression left <*> pure operator <*> resolveExpression right
   Conditional annotation condition consequent alternative -> Conditional annotation <$> resolveExpression condition <*> resolveExpression consequent <*> resolveExpression alternative
   FunctionCall annotation name arguments -> FunctionCall annotation name <$> mapM resolveExpression arguments
+  Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr

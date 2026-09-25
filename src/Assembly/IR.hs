@@ -2,15 +2,14 @@
 
 module Assembly.IR where
 
-import           Data.Int        (Int32)
-import           Language.C.Name (Identifier, LabelName)
-import           Tacky.IR        (ValueName)
+import           Language.C.Constant (Constant)
+import           Language.C.Name     (Identifier, LabelName)
+import           Language.C.Type     (CType (IntegerType),
+                                      IntegerRank (IntRank, LongRank))
+import           Tacky.IR            (ValueName)
 
 data Width = Byte | Longword | Quadword
-  deriving (Show, Eq)
-
-newtype ByteCount = ByteCount {getByteCount :: Int}
-  deriving (Show, Eq, Ord, Num, Enum, Real, Integral)
+  deriving (Show, Eq, Ord, Enum, Bounded)
 
 newtype Alignment = Alignment {getAlignment :: Int}
   deriving (Show, Eq, Ord, Num)
@@ -20,23 +19,22 @@ newtype Program = Program [TopLevel]
 
 data TopLevel
   = Function Identifier Bool [Instruction]
-  | StaticVariable Identifier Bool Int32 Alignment
+  | StaticVariable Identifier Bool Alignment Constant
   deriving (Show)
 
 data Instruction
   = Mov Width Operand Operand
+  | Movsx Operand Operand
   | Unary Width UnaryOperator Operand
   | Binary Width BinaryOperator Operand Operand
   | Cmp Width Operand Operand
   | Idiv Width Operand
-  | SignExtend Width Width
+  | Cdq Width
   | Jmp LabelName
   | JmpCC Conditional LabelName
   | SetCC Conditional Operand
   | Label LabelName
-  | AllocateStack ByteCount
-  | DeallocateStack ByteCount
-  | Push Width Operand
+  | Push Operand
   | Call Identifier
   | Ret
   deriving (Show)
@@ -48,7 +46,7 @@ data BinaryOperator = Add | Sub | Mult | And | Or | Xor | ShiftLeft | ShiftRight
   deriving (Show, Eq)
 
 data Operand
-  = Imm Int32
+  = Imm Integer
   | Reg Register
   | Pseudo ValueName
   | Stack StackOffset
@@ -61,10 +59,25 @@ newtype StackOffset = StackOffset {getStackOffset :: Int}
 data Conditional = E | NE | G | GE | L | LE
   deriving (Show)
 
-data Register = AX | CX | DX | DI | SI | R8 | R9 | R10 | R11
+data Register = AX | CX | DX | DI | SI | R8 | R9 | R10 | R11 | SP
   deriving (Show, Eq)
 
 isMemoryOperand :: Operand -> Bool
 isMemoryOperand Stack {} = True
 isMemoryOperand Data {}  = True
 isMemoryOperand _        = False
+
+isImmediateOperand :: Operand -> Bool
+isImmediateOperand (Imm _) = True
+isImmediateOperand _       = False
+
+ctypeWidth :: CType -> Width
+ctypeWidth (IntegerType IntRank _) = Longword
+ctypeWidth (IntegerType LongRank _) = Quadword
+ctypeWidth _       = error "function values do not have an assembly width"
+
+widthBytes :: Width -> Int
+widthBytes Byte     = 1
+widthBytes Longword = 4
+widthBytes Quadword = 8
+

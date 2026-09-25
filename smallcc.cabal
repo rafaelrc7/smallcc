@@ -83,6 +83,7 @@ library
     Assembly.Fixup
     Assembly.Generate
     Assembly.IR
+    Assembly.Symbol
     Lexer.Error
     Lexer.Scanner
     Lexer.Token

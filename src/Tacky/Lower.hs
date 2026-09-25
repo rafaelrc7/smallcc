@@ -1,22 +1,25 @@
 {-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# OPTIONS_GHC -Wno-missing-signatures #-}
+{-# LANGUAGE TypeFamilies      #-}
 
 module Tacky.Lower (lowerProgram) where
 
 import           Control.Monad              (forM_, void)
-import           Control.Monad.State.Strict (execState, gets, modify')
+import           Control.Monad.State.Strict (State, execState, gets, modify')
 import qualified Data.Map                   as Map
 import           Data.Maybe                 (fromMaybe, mapMaybe)
-import qualified Data.Text                  as Text
+import           Data.Text                  (Text)
+import qualified Data.Text                  as T
 import           Language.C.Annotation      (HasType (getType))
-import           Language.C.Constant        (Constant (CInt))
+import qualified Language.C.Constant        as CC
 import           Language.C.Name            (Identifier, LabelName (..),
                                              TemporaryId (..), UniqueId (..),
                                              identifierText)
 import qualified Language.C.Syntax          as C
-import           Language.C.Type            (CType (IntType))
+import           Language.C.Type            (CType (IntegerType),
+                                             IntegerRank (IntRank, LongRank),
+                                             Signedness (Signed))
 import           Numeric.Natural            (Natural)
 import qualified Semantic.Symbol            as Semantic
 import           SemanticAnalyzer.Phase     (HasResolvedLabel (resolvedLabel),
@@ -32,23 +35,32 @@ data LowerState = LowerState
     instructions    :: [Instruction]
   }
 
+type Lower = State LowerState
+
 lowerProgram :: LowerablePhase p => Semantic.SymbolTable -> C.Program p -> TackyResult
 lowerProgram semanticSymbols (C.Program declarations) =
-  TackyResult (Program (mapMaybe (lowerTopLevel initialSymbols) declarations ++ lowerStaticVariables initialSymbols)) finalSymbols
+  TackyResult
+    (Program (map fst lowered ++ lowerStaticVariables initialSymbols))
+    finalSymbols
   where
     initialSymbols = convertSymbols semanticSymbols
-    lowered = mapMaybe (lowerFunctionState initialSymbols) declarations
-    finalSymbols = foldl (\table state -> Map.union (symbols state) table) initialSymbols lowered
 
-lowerTopLevel table (C.FunDecl function) = fst <$> lowerFunction table function
-lowerTopLevel _ (C.VarDecl _)            = Nothing
+    lowered = mapMaybe lower declarations
 
-lowerFunctionState table (C.FunDecl function) = snd <$> lowerFunction table function
-lowerFunctionState _ (C.VarDecl _) = Nothing
+    lower (C.FunDecl function) = lowerFunction initialSymbols function
+    lower (C.VarDecl _)        = Nothing
 
+    finalSymbols =
+      foldl
+        (\table (_, state) -> Map.union (symbols state) table)
+        initialSymbols
+        lowered
+
+lowerFunction :: LowerablePhase p => SymbolTable -> C.FunctionDeclaration p -> Maybe (TopLevel, LowerState)
 lowerFunction _ (C.FunctionDeclaration _ _ _ Nothing _) = Nothing
 lowerFunction table (C.FunctionDeclaration _ name parameters (Just body) _) =
-  Just (Function name global parameters (instructions state ++ [Return (Constant (CInt 0))]), state)
+  Just (Function name global parameters
+    (instructions state ++ [Return (Constant (integerConstant (IntegerType IntRank Signed) 0))]), state)
   where
     initial = LowerState name 1 1 table []
     state = execState (lowerBlock body) initial
@@ -59,12 +71,14 @@ lowerFunction table (C.FunctionDeclaration _ name parameters (Just body) _) =
 convertSymbols :: Semantic.SymbolTable -> SymbolTable
 convertSymbols = Map.fromList . map convert . Map.toList
   where
+    convert :: (Identifier, Semantic.Symbol) -> (ValueName, Symbol)
     convert (name, Semantic.Symbol typ attributes) =
       (NamedValue name, Symbol typ (case attributes of
         Semantic.FunctionAttrs defined global -> FunctionAttributes defined global
         Semantic.StaticAttrs initial global -> StaticAttributes (convertInitial initial) global
         Semantic.LocalAttrs -> LocalAttributes))
 
+    convertInitial :: Semantic.InitialValue -> InitialValue
     convertInitial (Semantic.Initial value) = Initial value
     convertInitial Semantic.Tentative       = Tentative
     convertInitial Semantic.NoInitializer   = NoInitializer
@@ -72,15 +86,20 @@ convertSymbols = Map.fromList . map convert . Map.toList
 lowerStaticVariables :: SymbolTable -> [TopLevel]
 lowerStaticVariables = mapMaybe lower . Map.toList
   where
-    lower (NamedValue name, Symbol _ (StaticAttributes initial global)) = case initial of
-      Initial value -> Just (StaticVariable name global value)
-      Tentative     -> Just (StaticVariable name global (CInt 0))
+    lower :: (ValueName, Symbol) -> Maybe TopLevel
+    lower (NamedValue name, Symbol typ (StaticAttributes initial global)) = case initial of
+      Initial value -> Just $ StaticVariable name global value
+      Tentative     -> Just . StaticVariable name global $ integerConstant typ 0
       NoInitializer -> Nothing
     lower _ = Nothing
 
+emit :: Instruction -> Lower ()
 emit instruction = modify' (\state -> state {instructions = instructions state ++ [instruction]})
+
+emitMany :: [Instruction] -> Lower ()
 emitMany values = modify' (\state -> state {instructions = instructions state ++ values})
 
+newTemporary :: CType -> Lower Value
 newTemporary typ = do
   function <- gets currentFunction
   unique <- gets nextTemporary
@@ -92,19 +111,25 @@ newTemporary typ = do
     })
   pure (Variable name)
 
+newLabelWith :: Text -> Lower LabelName
 newLabelWith caption = do
   function <- gets currentFunction
   unique <- gets nextLabel
   modify' (\state -> state {nextLabel = unique + 1})
-  pure (LabelName (identifierText function <> ".." <> caption <> ".." <> Text.pack (show unique)))
+  pure (LabelName (identifierText function <> ".." <> caption <> ".." <> T.pack (show unique)))
 
+appendLabel :: LabelName -> Text -> LabelName
 appendLabel (LabelName label) suffix = LabelName (label <> suffix)
 
+lowerBlock :: LowerablePhase p => C.Block p -> Lower ()
 lowerBlock (C.Block items) = mapM_ lowerBlockItem items
+
+lowerBlockItem :: LowerablePhase p => C.BlockItem p -> Lower ()
 lowerBlockItem item = case item of
   C.BlockDeclaration declaration -> lowerDeclaration declaration
   C.BlockStatement statement     -> lowerStatement statement
 
+lowerDeclaration :: LowerablePhase p => C.Declaration p -> Lower ()
 lowerDeclaration declaration = case declaration of
   C.FunDecl _ -> pure ()
   C.VarDecl (C.VarDeclaration _ _ Nothing _) -> pure ()
@@ -114,15 +139,18 @@ lowerDeclaration declaration = case declaration of
     value <- lowerExpression initialiser
     emit (Copy value (Variable (NamedValue name)))
 
+lowerStatement :: LowerablePhase p => C.Statement p -> Lower ()
 lowerStatement statement = case statement of
   C.LabeledStatement label body -> lowerCLabel label >> lowerStatement body
   C.UnlabeledStatement body     -> lowerUnlabeled body
 
+lowerCLabel :: LowerablePhase p => C.Label p -> Lower ()
 lowerCLabel label = case label of
   C.Label annotation _ -> emit (Label (resolvedLabel annotation))
   C.Case annotation _  -> emit (Label (resolvedLabel annotation))
   C.Default annotation -> emit (Label (resolvedLabel annotation))
 
+lowerUnlabeled :: LowerablePhase p => C.UnlabeledStatement p -> Lower ()
 lowerUnlabeled statement = case statement of
   C.Null _ -> pure ()
   C.Return _ expression -> lowerExpression expression >>= emit . Return
@@ -171,7 +199,7 @@ lowerUnlabeled statement = case statement of
         breakLabel = appendLabel base "_break"
     lowerForInit initial
     emit (Label start)
-    value <- maybe (pure (Constant (CInt 1))) lowerExpression condition
+    value <- maybe (pure (Constant (integerConstant (IntegerType IntRank Signed) 1))) lowerExpression condition
     emit (JumpIfZero value breakLabel)
     lowerStatement body
     emit (Label continue)
@@ -180,6 +208,8 @@ lowerUnlabeled statement = case statement of
   C.Break annotation -> emit (Jump (appendLabel (resolvedLabel annotation) "_break"))
   C.Continue annotation -> emit (Jump (appendLabel (resolvedLabel annotation) "_continue"))
 
+
+lowerSwitch :: (LowerablePhase p, HasSwitchMetadata annotation) => annotation -> C.Exp p -> C.Statement p -> Lower ()
 lowerSwitch annotation expression body = do
   let base = switchLabel annotation
       labels = switchLabels annotation
@@ -189,18 +219,36 @@ lowerSwitch annotation expression body = do
   forM_ (Map.toList labels) $ \case
     (SDefault, _) -> pure ()
     (SCase constant, caseLabel) -> do
-      temporary <- newTemporary IntType
+      temporary <- newTemporary (IntegerType IntRank Signed)
       emitMany [Binary EqualsTo value (Constant constant) temporary, JumpIfNotZero temporary caseLabel]
   emit (Jump defaultLabel)
   lowerStatement body
   emit (Label breakLabel)
 
+lowerForInit :: LowerablePhase p => C.ForInit p -> Lower ()
 lowerForInit initial = case initial of
   C.InitDecl declaration -> lowerDeclaration (C.VarDecl declaration)
   C.InitExp expression   -> mapM_ lowerExpression expression
 
+lowerExpression :: LowerablePhase p => C.Exp p -> Lower Value
 lowerExpression expression = case expression of
   C.Constant _ value -> pure (Constant value)
+  C.Cast _ typ expr -> do
+    src <- lowerExpression expr
+    srcTyp <- valueType src
+
+    if srcTyp == typ
+      then pure src
+      else do
+        dst <- newTemporary typ
+        case (srcTyp, typ) of
+          (IntegerType IntRank Signed, IntegerType LongRank Signed) ->
+            emit $ SignExtend src dst
+          (IntegerType LongRank Signed, IntegerType IntRank Signed)  ->
+            emit $ Truncate src dst
+          _                             ->
+            error "Unsupported TACKY cast"
+        pure dst
   C.Var _ name -> pure (Variable (NamedValue name))
   C.Conditional annotation condition consequent alternative -> do
     conditionValue <- lowerExpression condition
@@ -216,8 +264,8 @@ lowerExpression expression = case expression of
   C.Unary annotation C.Complement operand -> lowerUnary (getType annotation) Complement operand
   C.Unary annotation C.Negate operand -> lowerUnary (getType annotation) Negate operand
   C.Unary annotation C.Not operand -> lowerUnary (getType annotation) Not operand
-  C.Unary _ (C.UnaryAssignmentOperator C.PreDecrement) operand -> lowerPreAssignment Subtract operand
-  C.Unary _ (C.UnaryAssignmentOperator C.PreIncrement) operand -> lowerPreAssignment Add operand
+  C.Unary annotation (C.UnaryAssignmentOperator C.PreDecrement) operand -> lowerPreAssignment (getType annotation) Subtract operand
+  C.Unary annotation (C.UnaryAssignmentOperator C.PreIncrement) operand -> lowerPreAssignment (getType annotation) Add operand
   C.Unary annotation (C.UnaryAssignmentOperator C.PostDecrement) operand -> lowerPostAssignment (getType annotation) Subtract operand
   C.Unary annotation (C.UnaryAssignmentOperator C.PostIncrement) operand -> lowerPostAssignment (getType annotation) Add operand
   C.Binary _ C.And left right -> lowerAnd left right
@@ -240,23 +288,27 @@ lowerExpression expression = case expression of
     emit (FunCall name values result)
     pure result
 
+lowerUnary :: LowerablePhase p => CType -> UnaryOperator -> C.Exp p -> Lower Value
 lowerUnary typ operator operand = do
   source <- lowerExpression operand
   destination <- newTemporary typ
   emit (Unary operator source destination)
   pure destination
 
-lowerPreAssignment operator operand = do
+lowerPreAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
+lowerPreAssignment typ operator operand = do
   destination <- lowerExpression operand
-  emit (Binary operator destination (Constant (CInt 1)) destination)
+  emit (Binary operator destination (Constant (integerConstant typ 1)) destination)
   pure destination
 
+lowerPostAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
 lowerPostAssignment typ operator operand = do
   destination <- lowerExpression operand
   temporary <- newTemporary typ
-  emitMany [Copy destination temporary, Binary operator destination (Constant (CInt 1)) destination]
+  emitMany [Copy destination temporary, Binary operator destination (Constant (integerConstant typ 1)) destination]
   pure temporary
 
+lowerBinary :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> C.Exp p -> Lower Value
 lowerBinary typ operator left right = do
   leftValue <- lowerExpression left
   rightValue <- lowerExpression right
@@ -264,28 +316,31 @@ lowerBinary typ operator left right = do
   emit (Binary operator leftValue rightValue destination)
   pure destination
 
+lowerAnd :: LowerablePhase p => C.Exp p -> C.Exp p -> Lower Value
 lowerAnd left right = do
   leftValue <- lowerExpression left
   falseLabel <- newLabelWith "and_false"
   end <- newLabelWith "and_end"
-  result <- newTemporary IntType
+  result <- newTemporary (IntegerType IntRank Signed)
   emit (JumpIfZero leftValue falseLabel)
   rightValue <- lowerExpression right
-  emitMany [JumpIfZero rightValue falseLabel, Copy (Constant (CInt 1)) result, Jump end,
-            Label falseLabel, Copy (Constant (CInt 0)) result, Label end]
+  emitMany [JumpIfZero rightValue falseLabel, Copy (Constant (integerConstant (IntegerType IntRank Signed) 1)) result, Jump end,
+            Label falseLabel, Copy (Constant (integerConstant (IntegerType IntRank Signed) 0)) result, Label end]
   pure result
 
+lowerOr :: LowerablePhase p => C.Exp p -> C.Exp p -> Lower Value
 lowerOr left right = do
   leftValue <- lowerExpression left
   trueLabel <- newLabelWith "or_true"
   end <- newLabelWith "or_end"
-  result <- newTemporary IntType
+  result <- newTemporary (IntegerType IntRank Signed)
   emit (JumpIfNotZero leftValue trueLabel)
   rightValue <- lowerExpression right
-  emitMany [JumpIfNotZero rightValue trueLabel, Copy (Constant (CInt 0)) result, Jump end,
-            Label trueLabel, Copy (Constant (CInt 1)) result, Label end]
+  emitMany [JumpIfNotZero rightValue trueLabel, Copy (Constant (integerConstant (IntegerType IntRank Signed) 0)) result, Jump end,
+            Label trueLabel, Copy (Constant (integerConstant (IntegerType IntRank Signed) 1)) result, Label end]
   pure result
 
+binaryOperator :: C.BinaryOperator -> BinaryOperator
 binaryOperator operator = case operator of
   C.BitOr -> BitOr; C.BitXOR -> BitXOR; C.BitAnd -> BitAnd; C.EqualsTo -> EqualsTo
   C.NotEqualsTo -> NotEqualsTo; C.Less -> Less; C.LessOrEqual -> LessOrEqual
@@ -294,8 +349,28 @@ binaryOperator operator = case operator of
   C.Multiply -> Multiply; C.Divide -> Divide; C.Remainder -> Remainder
   C.And -> error "logical and is lowered separately"; C.Or -> error "logical or is lowered separately"
 
+assignmentOperator :: C.AssignmentOperator -> BinaryOperator
 assignmentOperator operator = case operator of
   C.AddAssign -> Add; C.SubAssign -> Subtract; C.MulAssign -> Multiply
   C.DivAssign -> Divide; C.RemAssign -> Remainder; C.BitAndAssign -> BitAnd
   C.BitOrAssign -> BitOr; C.BitXORAssign -> BitXOR; C.BitShiftLeftAssign -> BitShiftLeft
   C.BitShiftRightAssign -> BitShiftRight; C.Assign -> error "plain assignment is lowered separately"
+
+valueType :: Value -> Lower CType
+valueType (Constant constant) =
+  pure (CC.constantType constant)
+valueType (Variable name) = do
+  table <- gets symbols
+  case Map.lookup name table of
+    Just symbol -> pure (symbolType symbol)
+    Nothing ->
+      error "TACKY invariant violated: value missing from symbol table"
+
+integerConstant :: CType -> Integer -> CC.Constant
+integerConstant typ value = case typ of
+  IntegerType IntRank Signed ->
+    CC.IntegerConstant (CC.CInt (fromInteger value))
+  IntegerType LongRank Signed ->
+    CC.IntegerConstant (CC.CLong (fromInteger value))
+  _ ->
+    error "Expected a supported signed integer type"

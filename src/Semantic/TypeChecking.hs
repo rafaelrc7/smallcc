@@ -1,5 +1,6 @@
 {-# LANGUAGE FlexibleContexts #-}
-{-# OPTIONS_GHC -Wno-missing-signatures #-}
+{-# LANGUAGE LambdaCase       #-}
+{-# LANGUAGE MultiWayIf       #-}
 
 module Semantic.TypeChecking
   ( TypeCheckResult (..),
@@ -7,17 +8,32 @@ module Semantic.TypeChecking
   )
 where
 
-import           Control.Monad               (when)
-import           Control.Monad.Except        (MonadError (throwError),
+import           Control.Category            ((>>>))
+import           Control.Monad               (when, zipWithM)
+import           Control.Monad.Except        (Except, MonadError (throwError),
                                               runExcept)
-import           Control.Monad.State.Strict  (gets, modify', runStateT)
+import           Control.Monad.State.Strict  (StateT, gets, modify', runStateT)
 import qualified Data.Map                    as Map
-import           Data.Maybe                  (isJust)
+import           Data.Maybe                  (fromMaybe, isJust)
 import           Language.C.Annotation       (HasType (getType), Typed (..),
                                               ValueCategory (..))
-import           Language.C.Constant         (Constant (CInt), constantType)
-import           Language.C.Syntax
-import           Language.C.Type             (CType (..))
+import           Language.C.Constant         (CIntegerConstant (CInt, CLong),
+                                              Constant (..), constantType)
+import           Language.C.Name             (Identifier)
+import           Language.C.Source           (HasSourceSpan)
+import           Language.C.Syntax           (BinaryOperator (..), Block (..),
+                                              BlockItem (..), Declaration (..),
+                                              Exp (..), ForInit (..),
+                                              FunctionDeclaration (..),
+                                              Label (..), Program (..),
+                                              Statement (..), StorageClass (..),
+                                              UnaryOperator (..),
+                                              UnlabeledStatement (..),
+                                              VarDeclaration (..))
+import           Language.C.Type             (CType (..),
+                                              IntegerRank (IntRank, LongRank),
+                                              Signedness (Signed),
+                                              getCommonType, isIntegerType)
 import           Parser.Phase                (ParsedDeclaration (parsedDeclarationType),
                                               ParsedNode)
 import           Semantic.ConstantEvaluation (evaluateConstant)
@@ -32,91 +48,167 @@ data TypeCheckResult p = TypeCheckResult
     symbolTable  :: SymbolTable
   }
 
+data TypeCheckerState = TypeCheckerState
+  { typeCheckerSymbolTable :: SymbolTable
+  , typeCheckerCurrentFunc :: Maybe (Identifier, CType)
+  }
+
+emptyState :: TypeCheckerState
+emptyState = TypeCheckerState Map.empty Nothing
+
+type TypeChecker = StateT TypeCheckerState (Except SemanticError)
+
+convertTo :: CType -> Exp TypeChecked -> TypeChecker (Exp TypeChecked)
+convertTo targetType expr = do
+  if getExpressionType expr == targetType
+    then pure expr
+    else pure $
+      Cast
+        (Typed (typedPrevious (typedExpressionAnnotation expr)) targetType RValue)
+        targetType
+        expr
+
 typeCheck :: Program SwitchResolved -> Either SemanticError (TypeCheckResult TypeChecked)
 typeCheck program = runExcept $ do
-  (program', symbols) <- runStateT (checkProgram program) Map.empty
-  pure (TypeCheckResult program' symbols)
+  (program', state) <- runStateT (checkProgram program) emptyState
+  pure (TypeCheckResult program' (typeCheckerSymbolTable state))
 
+checkProgram  :: Program SwitchResolved -> TypeChecker (Program TypeChecked)
 checkProgram (Program declarations) = Program <$> mapM checkFileDeclaration declarations
 
+checkFileDeclaration :: Declaration SwitchResolved -> TypeChecker (Declaration TypeChecked)
 checkFileDeclaration declaration = case declaration of
   FunDecl value -> FunDecl <$> checkFunction value
   VarDecl value -> VarDecl <$> checkFileVariable value
 
+checkLocalDeclaration :: Declaration SwitchResolved -> TypeChecker (Declaration TypeChecked)
 checkLocalDeclaration declaration = case declaration of
   FunDecl value -> FunDecl <$> checkLocalFunction value
   VarDecl value -> VarDecl <$> checkLocalVariable value
 
+checkFunction  :: FunctionDeclaration SwitchResolved -> TypeChecker (FunctionDeclaration TypeChecked)
 checkFunction (FunctionDeclaration annotation name parameters body storage) = do
-  symbols <- gets id
+  symbols <- gets typeCheckerSymbolTable
   let declared = parsedDeclarationType annotation
       hasBody = isJust body
   case declared of
-    FunctionType parameterTypes IntType | length parameterTypes == length parameters -> pure ()
+    FunctionType parameterTypes returnType | length parameterTypes == length parameters -> do
+      (defined, global) <- case Map.lookup name symbols of
+        Nothing -> pure (hasBody, storage /= Just Static)
+        Just (Symbol oldType (FunctionAttrs oldDefined oldGlobal)) -> do
+          when (oldType /= declared) (throwError (semanticError annotation IncompatibleTypes))
+          when (oldGlobal && storage == Just Static) (throwError (semanticError annotation IncompatibleTypes))
+          when (hasBody && oldDefined) (throwError (semanticError annotation FunctionDefinedMoreThanOnce))
+          pure (oldDefined || hasBody, oldGlobal)
+        Just _ -> throwError (semanticError annotation IncompatibleTypes)
+      addSymbol name (Symbol declared (FunctionAttrs defined global))
+      body' <- case body of
+        Nothing -> pure Nothing
+        Just block -> Just <$> withCurrentFunction name returnType (do
+          mapM_
+            (\(parameter, typ) ->
+              addSymbol parameter (Symbol typ LocalAttrs))
+            (zip parameters parameterTypes)
+          checkBlock block)
+      pure (FunctionDeclaration (Typed annotation declared RValue) name parameters body' storage)
     _ -> throwError (semanticError annotation IncompatibleTypes)
-  (defined, global) <- case Map.lookup name symbols of
-    Just (Symbol oldType (FunctionAttrs oldDefined oldGlobal)) -> do
-      when (oldType /= declared) (throwError (semanticError annotation IncompatibleTypes))
-      when (oldGlobal && storage == Just Static) (throwError (semanticError annotation IncompatibleTypes))
-      when (hasBody && oldDefined) (throwError (semanticError annotation FunctionDefinedMoreThanOnce))
-      pure (oldDefined || hasBody, oldGlobal)
-    Just _ -> throwError (semanticError annotation IncompatibleTypes)
-    Nothing -> pure (hasBody, storage /= Just Static)
-  addSymbol name (Symbol declared (FunctionAttrs defined global))
-  body' <- case body of
-    Nothing -> pure Nothing
-    Just block -> do
-      let parameterTypes = case declared of FunctionType values _ -> values; IntType -> []
-      mapM_ (\(parameter, typ) -> addSymbol parameter (Symbol typ LocalAttrs)) (zip parameters parameterTypes)
-      Just <$> checkBlock block
-  pure (FunctionDeclaration (Typed annotation declared RValue) name parameters body' storage)
 
+checkLocalFunction :: FunctionDeclaration SwitchResolved -> TypeChecker (FunctionDeclaration TypeChecked)
 checkLocalFunction declaration@(FunctionDeclaration annotation _ _ _ storage) = do
   when (storage == Just Static) (throwError (semanticError annotation IncompatibleTypes))
   checkFunction declaration
 
+checkFileVariable :: VarDeclaration SwitchResolved -> TypeChecker (VarDeclaration TypeChecked)
 checkFileVariable (VarDeclaration annotation name initialiser storage) = do
   let declared = parsedDeclarationType annotation
-  newInitial <- case initialiser of
-    Just expression -> Initial <$> constantOrError expression
-    Nothing | storage == Just Extern -> pure NoInitializer
-            | otherwise -> pure Tentative
-  symbols <- gets id
-  (global, finalInitial) <- case Map.lookup name symbols of
-    Nothing -> pure (storage /= Just Static, newInitial)
+
+  symbols <- gets typeCheckerSymbolTable
+
+  -- newInitial <- case initialiser of
+  --   Just expression -> Initial <$> constantOrError expression
+  --   Nothing | storage == Just Extern -> pure NoInitializer
+            -- | otherwise -> pure Tentative
+  (global, oldInitial) <- case Map.lookup name symbols of
+    Nothing ->
+      pure (storage /= Just Static, NoInitializer)
+
     Just (Symbol oldType (StaticAttrs oldInitial oldGlobal)) -> do
-      when (oldType /= declared) (throwError (semanticError annotation IncompatibleTypes))
+      when (oldType /= declared) $
+        throwError (semanticError annotation IncompatibleTypes)
+
       global <- if storage == Just Extern
         then pure oldGlobal
         else do
-          when ((storage /= Just Static) /= oldGlobal) (throwError (semanticError annotation IncompatibleTypes))
+          when ((storage /= Just Static) /= oldGlobal) $
+            throwError (semanticError annotation IncompatibleTypes)
           pure oldGlobal
-      final <- mergeInitial annotation oldInitial newInitial
-      pure (global, final)
-    Just _ -> throwError (semanticError annotation IncompatibleTypes)
-  addSymbol name (Symbol declared (StaticAttrs finalInitial global))
-  initialiser' <- traverse checkExpression initialiser
-  pure (VarDeclaration (Typed annotation declared LValue) name initialiser' storage)
 
+      pure (global, oldInitial )
+
+    Just _ ->
+      throwError $ semanticError annotation IncompatibleTypes
+  addSymbol name $
+    Symbol declared (StaticAttrs oldInitial global)
+
+  initialiser' <- traverse (checkInitializer declared) initialiser
+
+  newInitial <- case initialiser' of
+    Just expr -> Initial <$> constantOrError expr
+    Nothing
+      | storage == Just Extern -> pure NoInitializer
+      | otherwise              -> pure Tentative
+
+  finalInitial <- mergeInitial annotation oldInitial newInitial
+
+  addSymbol name $
+    Symbol declared (StaticAttrs finalInitial global)
+
+  pure $
+    VarDeclaration (Typed annotation declared LValue)
+      name initialiser' storage
+
+checkLocalVariable :: VarDeclaration SwitchResolved -> TypeChecker (VarDeclaration TypeChecked)
 checkLocalVariable (VarDeclaration annotation name initialiser storage) = do
   let declared = parsedDeclarationType annotation
-  case storage of
-    Nothing -> addSymbol name (Symbol declared LocalAttrs)
-    Just Extern -> do
-      when (isJust initialiser) (throwError (semanticError annotation IncompatibleTypes))
-      symbols <- gets id
-      case Map.lookup name symbols of
-        Nothing -> addSymbol name (Symbol declared (StaticAttrs NoInitializer True))
-        Just (Symbol oldType _) -> when (oldType /= declared) (throwError (semanticError annotation IncompatibleTypes))
-    Just Static -> do
-      initial <- case initialiser of
-        Nothing         -> pure (Initial (CInt 0))
-        Just expression -> Initial <$> constantOrError expression
-      addSymbol name (Symbol declared (StaticAttrs initial False))
-  initialiser' <- traverse checkExpression initialiser
-  mapM_ (ensureType annotation declared . getExpressionType) initialiser'
-  pure (VarDeclaration (Typed annotation declared LValue) name initialiser' storage)
+  initialiser' <- case storage of
+    Nothing -> do
+      addSymbol name (Symbol declared LocalAttrs)
+      traverse (checkInitializer declared) initialiser
 
+    Just Extern -> do
+      when (isJust initialiser) $
+        throwError (semanticError annotation IncompatibleTypes)
+
+      symbols <- gets typeCheckerSymbolTable
+      case Map.lookup name symbols of
+        Nothing ->
+          addSymbol name $
+              Symbol declared (StaticAttrs NoInitializer True)
+        Just (Symbol oldType _) ->
+          when (oldType /= declared) $
+            throwError (semanticError annotation IncompatibleTypes)
+      pure Nothing
+
+    Just Static -> do
+      addSymbol name $
+        Symbol declared (StaticAttrs NoInitializer False)
+
+      initialiser' <- traverse (checkInitializer declared) initialiser
+      initialiser'' <- case initialiser' of
+        Nothing   -> zeroConstant annotation declared
+        Just expr -> constantOrError expr
+
+      addSymbol name $
+        Symbol declared (StaticAttrs (Initial initialiser'') False)
+
+      pure initialiser'
+
+
+  pure $
+    VarDeclaration (Typed annotation declared LValue)
+      name initialiser' storage
+
+mergeInitial :: HasSourceSpan annotation => annotation -> InitialValue -> InitialValue -> TypeChecker InitialValue
 mergeInitial annotation old new = case (old, new) of
   (Initial _, Initial _) -> throwError (semanticError annotation IncompatibleTypes)
   (Initial _, _) -> pure old
@@ -125,23 +217,35 @@ mergeInitial annotation old new = case (old, new) of
   (_, Tentative) -> pure Tentative
   (NoInitializer, NoInitializer) -> pure NoInitializer
 
-constantOrError expression = either throwError pure (evaluateConstant expression)
+constantOrError :: Exp TypeChecked -> TypeChecker Constant
+constantOrError expression =
+  either throwError pure (evaluateConstant expression)
 
-addSymbol name symbol = modify' (Map.insert name symbol)
+addSymbol :: Identifier -> Symbol -> TypeChecker ()
+addSymbol name symbol = do
+  symbols <- gets typeCheckerSymbolTable
+  modify' $ \state ->
+    state {typeCheckerSymbolTable = Map.insert name symbol symbols}
 
+lookupSymbolAt :: ParsedNode -> Identifier -> TypeChecker Symbol
 lookupSymbolAt annotation name = do
-  symbols <- gets id
+  symbols <- gets typeCheckerSymbolTable
   maybe (throwError (semanticError annotation (MissingSymbol name))) pure (Map.lookup name symbols)
 
+checkBlock :: Block SwitchResolved -> TypeChecker (Block TypeChecked)
 checkBlock (Block items) = Block <$> mapM checkBlockItem items
+
+checkBlockItem :: BlockItem SwitchResolved -> TypeChecker (BlockItem TypeChecked)
 checkBlockItem item = case item of
   BlockDeclaration declaration -> BlockDeclaration <$> checkLocalDeclaration declaration
   BlockStatement statement -> BlockStatement <$> checkStatement statement
 
+checkStatement :: Statement SwitchResolved -> TypeChecker (Statement TypeChecked)
 checkStatement statement = case statement of
   LabeledStatement label body -> LabeledStatement <$> checkLabel label <*> checkStatement body
   UnlabeledStatement body -> UnlabeledStatement <$> checkUnlabeled body
 
+checkUnlabeled :: UnlabeledStatement SwitchResolved -> TypeChecker (UnlabeledStatement TypeChecked)
 checkUnlabeled statement = case statement of
   Expression annotation expression -> do
     expression' <- checkExpression expression
@@ -155,68 +259,147 @@ checkUnlabeled statement = case statement of
   Goto annotation name -> pure (Goto annotation name)
   Continue annotation -> pure (Continue annotation)
   Break annotation -> pure (Break annotation)
-  Return annotation expression -> Return annotation <$> checkExpected IntType expression
   Null annotation -> pure (Null annotation)
+  Return annotation expression ->
+    gets typeCheckerCurrentFunc >>= \case
+      Nothing -> throwError $ semanticError annotation IncompatibleTypes
+      Just (_, returnTyp) -> do
+        expression' <- checkExpression expression
+        Return annotation <$> convertTo returnTyp expression'
 
+checkForInit :: ForInit SwitchResolved -> TypeChecker (ForInit TypeChecked)
 checkForInit initial = case initial of
   InitDecl declaration@(VarDeclaration annotation _ _ storage) -> do
     when (isJust storage) (throwError (semanticError annotation IncompatibleTypes))
     InitDecl <$> checkLocalVariable declaration
   InitExp expression -> InitExp <$> traverse checkExpression expression
 
+checkLabel :: Label SwitchResolved -> TypeChecker (Label TypeChecked)
 checkLabel label = case label of
   Label annotation name    -> pure (Label annotation name)
   Case annotation constant -> pure (Case annotation constant)
   Default annotation       -> pure (Default annotation)
 
+checkExpression :: Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
 checkExpression expression = case expression of
-  Constant annotation value -> pure (Constant (Typed annotation (constantType value) RValue) value)
+  Constant annotation value -> do
+    let typ = constantType value
+        annotation' = Typed annotation typ RValue
+    pure $ Constant annotation' value
+
+  Cast annotation typ expr -> do
+    let annotation' = Typed annotation typ RValue
+    Cast annotation' typ <$> checkExpression expr
+
   Var annotation name -> do
     Symbol typ _ <- lookupSymbolAt annotation name
+    let annotation' = Typed annotation typ LValue
     case typ of
       FunctionType {} -> throwError (semanticError annotation FunctionUsedAsVariable)
-      _ -> pure (Var (Typed annotation typ LValue) name)
+      _ -> pure $ Var annotation' name
+
   Unary annotation operator operand -> do
     operand' <- checkExpression operand
     case operator of
       UnaryAssignmentOperator _ -> requireLValue annotation operand'
       _                         -> pure ()
-    pure (Unary (Typed annotation (getExpressionType operand') RValue) operator operand')
-  Binary annotation operator left right -> do
-    left' <- checkExpression left
-    right' <- checkExpression right
-    ensureType annotation (getExpressionType left') (getExpressionType right')
-    pure (Binary (Typed annotation (getExpressionType left') RValue) operator left' right')
+    let typ = case operator of
+          Not -> IntegerType IntRank Signed
+          _   -> getExpressionType operand'
+    pure (Unary (Typed annotation typ RValue) operator operand')
+
+  Binary annotation operator exp1 exp2 -> do
+    exp1' <- checkExpression exp1
+    exp2' <- checkExpression exp2
+    if
+      | operator `elem` [And, Or] ->
+          pure $ Binary (Typed annotation (IntegerType IntRank Signed) RValue)
+            operator exp1' exp2'
+      | operator `elem` [BitShiftLeft, BitShiftRight] -> do
+        let typ = getExpressionType exp1'
+        pure $ Binary (Typed annotation typ RValue)
+          operator exp1' exp2'
+      | operator `elem` [Add, Subtract, Multiply, Divide, Remainder, BitAnd, BitOr, BitXOR] ->
+          commonTypedExp Nothing exp1' exp2'
+      | otherwise ->
+          commonTypedExp (Just (IntegerType IntRank Signed)) exp1' exp2'
+    where
+      commonTypedExp :: Maybe CType -> Exp TypeChecked -> Exp TypeChecked -> TypeChecker (Exp TypeChecked)
+      commonTypedExp overrideTyp exp1' exp2' = do
+        let typ1 = getExpressionType exp1'
+            typ2 = getExpressionType exp2'
+
+        commonType <- case getCommonType typ1 typ2 of
+          Nothing ->
+            throwError (semanticError annotation IncompatibleTypes)
+          Just typ ->
+            pure typ
+
+        exp1'' <- convertTo commonType exp1'
+        exp2'' <- convertTo commonType exp2'
+
+        let resultType = fromMaybe commonType overrideTyp
+            annotation' = Typed annotation resultType RValue
+
+        pure $ Binary annotation' operator exp1'' exp2''
+
   Assignment annotation left operator right -> do
     left' <- checkExpression left
     requireLValue annotation left'
-    right' <- checkExpression right
-    ensureType annotation (getExpressionType left') (getExpressionType right')
-    pure (Assignment (Typed annotation (getExpressionType left') RValue) left' operator right')
+    let typ = getExpressionType left'
+    right' <- checkExpression right >>= convertTo typ
+    pure $ Assignment (Typed annotation typ RValue) left' operator right'
+
   Conditional annotation condition consequent alternative -> do
-    condition' <- checkExpected IntType condition
+    condition' <- checkScalar condition
     consequent' <- checkExpression consequent
     alternative' <- checkExpression alternative
-    ensureType annotation (getExpressionType consequent') (getExpressionType alternative')
-    pure (Conditional (Typed annotation (getExpressionType consequent') RValue) condition' consequent' alternative')
-  FunctionCall annotation name arguments -> do
-    Symbol typ _ <- lookupSymbolAt annotation name
-    case typ of
+    case getCommonType (getExpressionType consequent') (getExpressionType alternative') of
+      Nothing -> throwError (semanticError  annotation  IncompatibleTypes)
+      Just typ -> do
+        consequent'' <- convertTo typ consequent'
+        alternative'' <- convertTo typ alternative'
+        pure (Conditional (Typed annotation typ RValue) condition' consequent'' alternative'')
+
+  FunctionCall annotation name arguments ->
+    lookupSymbolAt annotation name >>= (symbolType >>> \case
       FunctionType parameterTypes resultType -> do
-        arguments' <- mapM checkExpression arguments
-        when (parameterTypes /= map getExpressionType arguments') (throwError (semanticError annotation IncompatibleTypes))
-        pure (FunctionCall (Typed annotation resultType RValue) name arguments')
-      _ -> throwError (semanticError annotation VariableUsedAsFunction)
+        when (length parameterTypes /= length arguments) $
+          throwError (semanticError annotation IncompatibleTypes)
+        arguments' <- mapM checkExpression arguments >>= zipWithM convertTo parameterTypes
+        pure $ FunctionCall (Typed annotation resultType RValue) name arguments'
+      _ -> throwError (semanticError annotation VariableUsedAsFunction))
 
-checkExpected typ expression = do
-  expression' <- checkExpression expression
-  ensureType (switchExpressionAnnotation expression) typ (getExpressionType expression')
-  pure expression'
+checkScalar :: Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
+checkScalar expr = do
+  expr' <- checkExpression expr
+  let typ = getExpressionType expr'
+  if isIntegerType typ
+    then pure expr'
+    else throwError $
+      semanticError (switchExpressionAnnotation expr) IncompatibleTypes
 
-checkScalar = checkExpected IntType
+checkInteger :: Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
+checkInteger expr = do
+  expr' <- checkExpression expr
+  let typ = getExpressionType expr'
+  if isIntegerType typ
+    then pure expr'
+    else throwError $
+      semanticError (switchExpressionAnnotation expr) IncompatibleTypes
 
-ensureType annotation expected actual = when (expected /= actual) (throwError (semanticError annotation IncompatibleTypes))
+checkInitializer :: CType -> Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
+checkInitializer declared expression =
+  checkExpression expression >>= convertTo declared
 
+zeroConstant :: HasSourceSpan annotation => annotation -> CType -> TypeChecker Constant
+zeroConstant annotation typ =
+  IntegerConstant <$> case typ of
+    IntegerType IntRank Signed  -> pure $ CInt 0
+    IntegerType LongRank Signed -> pure $ CLong 0
+    _ -> throwError $ semanticError annotation IncompatibleTypes
+
+requireLValue :: HasSourceSpan annotation => annotation -> Exp TypeChecked -> TypeChecker ()
 requireLValue annotation expression =
   when (expressionCategory expression /= LValue) (throwError (semanticError annotation InvalidLHS))
 
@@ -226,9 +409,24 @@ getExpressionType expression = getType (typedExpressionAnnotation expression)
 expressionCategory :: Exp TypeChecked -> ValueCategory
 expressionCategory expression = typedValueCategory (typedExpressionAnnotation expression)
 
+withCurrentFunction :: Identifier -> CType -> TypeChecker a -> TypeChecker a
+withCurrentFunction name returnType action = do
+  previous <- gets typeCheckerCurrentFunc
+  modify' $ \state ->
+    state { typeCheckerCurrentFunc = Just (name, returnType) }
+
+  result <- action
+
+  modify' $ \state ->
+    state { typeCheckerCurrentFunc = previous }
+
+  pure result
+
+
 typedExpressionAnnotation :: Exp TypeChecked -> Typed ParsedNode
 typedExpressionAnnotation expression = case expression of
   Constant annotation _        -> annotation
+  Cast annotation _ _          -> annotation
   Var annotation _             -> annotation
   Unary annotation _ _         -> annotation
   Binary annotation _ _ _      -> annotation
@@ -239,6 +437,7 @@ typedExpressionAnnotation expression = case expression of
 switchExpressionAnnotation :: Exp SwitchResolved -> ParsedNode
 switchExpressionAnnotation expression = case expression of
   Constant annotation _        -> annotation
+  Cast annotation _ _          -> annotation
   Var annotation _             -> annotation
   Unary annotation _ _         -> annotation
   Binary annotation _ _ _      -> annotation

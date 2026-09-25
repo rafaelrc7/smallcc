@@ -26,11 +26,12 @@ import           Lexer.Token          (Token (..), TokenType, tokenSpan,
 import qualified Lexer.Token          as Token
 import           Numeric.Natural      (Natural)
 import           Parser.Core          (Parser, consumeToken, expect, peekToken,
-                                       withSpan)
+                                       peekTokens, withSpan)
 import           Parser.Error         (ParserErrorKind (IntegerConstantOutOfRange),
                                        parserDiagnostic, unexpectedEOF,
                                        unexpectedToken)
 import           Parser.Phase         (ParsedNode (..), ParserPhase)
+import           Parser.Specifier     (parseTypeSpecifiers)
 
 parseExpression :: Parser (Exp ParserPhase)
 parseExpression = parseAssignmentExpression
@@ -62,7 +63,7 @@ parseBinaryExpression = climb 0
   where
     climb :: Natural -> Parser (Exp ParserPhase)
     climb minimumPrecedence = do
-      left <- parseUnaryExpression
+      left <- parseCastExpression
       continue minimumPrecedence left
 
     continue minimumPrecedence left = do
@@ -81,17 +82,32 @@ parseBinaryExpression = climb 0
 parseUnaryExpression :: Parser (Exp ParserPhase)
 parseUnaryExpression = peekToken >>= \case
   Just token -> case tokenType token of
-    Token.Decrement  -> prefix (UnaryAssignmentOperator PreDecrement)
-    Token.Increment  -> prefix (UnaryAssignmentOperator PreIncrement)
-    Token.Minus      -> prefix Negate
-    Token.Complement -> prefix Complement
-    Token.Not        -> prefix Not
+    Token.Decrement  -> prefix (UnaryAssignmentOperator PreDecrement) parseUnaryExpression
+    Token.Increment  -> prefix (UnaryAssignmentOperator PreIncrement) parseUnaryExpression
+    Token.Minus      -> prefix Negate parseCastExpression
+    Token.Complement -> prefix Complement parseCastExpression
+    Token.Not        -> prefix Not parseCastExpression
     _                -> parsePostfixExpression
   Nothing -> parsePostfixExpression
   where
-    prefix operator = do
-      ((_, expression), span') <- withSpan ((,) <$> consumeToken <*> parseUnaryExpression)
-      pure (Unary (ParsedNode span') operator expression)
+    prefix operator operandParser = do
+      (operand, span') <- withSpan (consumeToken *> operandParser )
+      pure (Unary (ParsedNode span') operator operand)
+
+parseCastExpression :: Parser (Exp ParserPhase)
+parseCastExpression = peekTokens >>= \case
+  opening : next : _
+    | tokenType opening == Token.OpenParens
+    , tokenType next `elem`
+        [Token.Keyword Token.Int, Token.Keyword Token.Long] -> do
+          ((typ, operand), span') <- withSpan $ do
+            _ <- expect Token.OpenParens
+            (typ, _) <- parseTypeSpecifiers
+            _ <- expect Token.CloseParens
+            operand <- parseCastExpression
+            pure (typ, operand)
+          pure (Cast (ParsedNode span') typ operand)
+  _ -> parseUnaryExpression
 
 parsePostfixExpression :: Parser (Exp ParserPhase)
 parsePostfixExpression = parsePrimaryExpression >>= consumePostfix
