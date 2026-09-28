@@ -11,7 +11,7 @@ import           Assembly.Symbol            (ObjEntry (..), Symbol (..),
 import           Control.Monad.State.Strict (State, get, put, runState)
 import           Data.Map                   (Map, (!?))
 import qualified Data.Map                   as M
-import           Tacky.IR                   (ValueName (..))
+import           Tacky.Symbol               (ValueName (..))
 
 data AllocatedTopLevel = AllocatedTopLevel TopLevel Int
 

@@ -105,6 +105,7 @@ library
     SemanticAnalyzer.Phase
     Tacky.IR
     Tacky.Lower
+    Tacky.Symbol
 
   -- LANGUAGE extensions used by modules in this package.
   -- other-extensions:

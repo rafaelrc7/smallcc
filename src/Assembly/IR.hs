@@ -6,7 +6,7 @@ import           Language.C.Constant (Constant)
 import           Language.C.Name     (Identifier, LabelName)
 import           Language.C.Type     (CType (IntegerType),
                                       IntegerRank (IntRank, LongRank))
-import           Tacky.IR            (ValueName)
+import           Tacky.Symbol        (ValueName)
 
 data Width = Byte | Longword | Quadword
   deriving (Show, Eq, Ord, Enum, Bounded)

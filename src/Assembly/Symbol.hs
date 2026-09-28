@@ -1,9 +1,9 @@
 module Assembly.Symbol where
 
-import           Assembly.IR (Width, ctypeWidth)
-import           Data.Map    (Map)
-import qualified Data.Map    as M
-import qualified Tacky.IR    as T
+import           Assembly.IR  (Width, ctypeWidth)
+import           Data.Map     (Map)
+import qualified Data.Map     as M
+import qualified Tacky.Symbol as T
 
 type SymbolTable = Map T.ValueName Symbol
 

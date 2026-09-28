@@ -27,6 +27,7 @@ import           SemanticAnalyzer.Phase     (HasResolvedLabel (resolvedLabel),
                                              HasSwitchMetadata (..),
                                              LowerablePhase, SwitchLabel (..))
 import           Tacky.IR
+import           Tacky.Symbol
 
 data LowerState = LowerState
   { currentFunction :: Identifier,

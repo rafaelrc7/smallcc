@@ -1,9 +1,8 @@
 module Tacky.IR where
 
-import           Data.Map            (Map)
 import           Language.C.Constant (Constant)
-import           Language.C.Name     (Identifier, LabelName, TemporaryId)
-import           Language.C.Type     (CType)
+import           Language.C.Name     (Identifier, LabelName)
+import           Tacky.Symbol        (SymbolTable, ValueName)
 
 newtype Program = Program [TopLevel]
   deriving (Show)
@@ -60,27 +59,6 @@ data BinaryOperator
 
 data Value = Constant Constant | Variable ValueName
   deriving (Show, Eq, Ord)
-
-data ValueName = NamedValue Identifier | TemporaryValue TemporaryId
-  deriving (Show, Eq, Ord)
-
-type SymbolTable = Map ValueName Symbol
-
-data Symbol = Symbol
-  { symbolType       :: CType,
-    symbolAttributes :: SymbolAttributes
-  }
-  deriving (Show, Eq)
-
-data SymbolAttributes
-  = FunctionAttributes Bool Bool
-  | StaticAttributes InitialValue Bool
-  | LocalAttributes
-  | TemporaryAttributes
-  deriving (Show, Eq)
-
-data InitialValue = Initial Constant | Tentative | NoInitializer
-  deriving (Show, Eq)
 
 data TackyResult = TackyResult
   { tackyProgram :: Program,

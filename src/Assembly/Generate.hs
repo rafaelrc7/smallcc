@@ -19,6 +19,7 @@ import qualified Language.C.Constant as CC
 import           Language.C.Type     (CType (IntegerType),
                                       IntegerRank (IntRank, LongRank))
 import qualified Tacky.IR            as Tacky
+import qualified Tacky.Symbol        as Tacky
 
 generate :: SymbolTable -> Tacky.Program -> Program
 generate symbols (Tacky.Program topLevels) = Program (map generateTopLevel topLevels)
