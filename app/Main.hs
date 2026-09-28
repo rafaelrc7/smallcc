@@ -2,23 +2,25 @@ module Main where
 
 import           AssemblyEmitter
 import           AssemblyGenerator
-import           Control.Monad     (unless, when)
-import           Data.Char         (isSpace)
-import           Data.Functor      ((<&>))
-import qualified Data.Text         as T
-import qualified Data.Text.IO      as TIO
+import           Control.Monad       (unless, when)
+import           Data.Functor        ((<&>))
+import qualified Data.Text           as T
+import qualified Data.Text.IO        as TIO
 import           Error
 import           Lexer
+import           Options.Applicative ((<|>))
 import           Parser
 import           Pretty
 import           SemanticAnalyzer
-import qualified Settings          as S
-import           System.Directory  (doesFileExist, removeFile)
-import           System.Exit       (ExitCode (..), die, exitFailure,
-                                    exitSuccess)
-import           System.FilePath   (dropExtension, replaceExtension,
-                                    takeExtension)
-import           System.Process    (proc, readCreateProcessWithExitCode, shell)
+import qualified Settings            as S
+import           Settings            (Settings)
+import           System.Directory    (doesFileExist, findExecutable, removeFile)
+import           System.Environment  (lookupEnv)
+import           System.Exit         (ExitCode (..), die, exitFailure,
+                                      exitSuccess)
+import           System.FilePath     (dropExtension, replaceExtension,
+                                      takeExtension)
+import           System.Process      (proc, readCreateProcessWithExitCode)
 import           Tacky
 
 main :: IO ()
@@ -34,13 +36,7 @@ main = do
   doesFileExist sourceFile >>= flip unless (die ("Input file '" ++ sourceFile ++ "' does not exist"))
   unless (takeExtension sourceFile == ".c") $ die ("Input file '" ++ sourceFile ++ "' is not a C source file")
 
-  -- TODO: Make this more universal
-  gccPath <- do
-    (exitCode, stdout, stderr) <- readCreateProcessWithExitCode (shell "which gcc") ""
-    if exitCode == ExitSuccess
-      then return $ takeWhile (not . isSpace) stdout
-      else die stderr
-
+  gccPath <- findCompiler settings
   let runGCC = run gccPath
 
   -- Preprocessor
@@ -119,6 +115,18 @@ main = do
   let executableFile = dropExtension sourceFile
   runGCC [objectFile, "-o", executableFile]
   cleanup objectFile
+
+findCompiler :: Settings -> IO FilePath
+findCompiler (S.Settings {S.ccPath = Just path}) =
+  pure path
+findCompiler _ = do
+  envCompiler <- lookupEnv "CC"
+  ccPath <- findExecutable "cc"
+  gccPath <- findExecutable "gcc"
+  clangPath <- findExecutable "clang"
+  case ccPath <|> envCompiler <|> gccPath <|> clangPath of
+    Just path -> pure path
+    Nothing   -> die "Could not find a C compiler. Use --cc COMPILER, set CC, or add gcc/clang to PATH."
 
 run :: String -> [String] -> IO ()
 run cmd flags = do

@@ -9,7 +9,8 @@ where
 import           Options.Applicative (Alternative ((<|>)), Parser, ParserInfo,
                                       argument, execParser, flag', fullDesc,
                                       header, help, helper, info, long, metavar,
-                                      progDesc, short, str, switch, (<**>))
+                                      optional, progDesc, short, str, strOption,
+                                      switch, (<**>))
 
 data CompilerMode
   = LexerMode
@@ -30,6 +31,7 @@ data Mode
 data Settings = Settings
   { mode                  :: Mode,
     keepIntermediateFiles :: Bool,
+    ccPath                :: Maybe FilePath,
     inputFile             :: FilePath
   }
   deriving (Show, Eq)
@@ -47,7 +49,12 @@ opts =
     )
 
 settingsParser :: Parser Settings
-settingsParser = Settings <$> modeParser <*> keepIntermediateFilesParser <*> inputFileParser
+settingsParser =
+  Settings
+    <$> modeParser
+    <*> keepIntermediateFilesParser
+    <*> ccPathParser
+    <*> inputFileParser
 
 modeParser :: Parser Mode
 modeParser =
@@ -64,6 +71,14 @@ modeParser =
 
 keepIntermediateFilesParser :: Parser Bool
 keepIntermediateFilesParser = switch (long "keep" <> short 'K' <> help "Keep intermediate files")
+
+ccPathParser :: Parser (Maybe FilePath)
+ccPathParser =
+  optional $ strOption
+    ( long "cc"
+        <> metavar "COMPILER"
+        <> help "C compiler driver to use. GCC is the recommended option, clang is also supported."
+    )
 
 inputFileParser :: Parser FilePath
 inputFileParser = argument str (metavar "FILE")
