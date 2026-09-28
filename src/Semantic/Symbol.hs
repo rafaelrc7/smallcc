@@ -27,7 +27,10 @@ data IdentifierAttrs
   | LocalAttrs
   deriving (Show, Eq)
 
-data InitialValue = Initial Constant | Tentative | NoInitializer
+data InitialValue
+  = Initial Constant
+  | Tentative
+  | NoInitializer
   deriving (Show, Eq)
 
 lookupSymbol :: Identifier -> SymbolTable -> Maybe Symbol

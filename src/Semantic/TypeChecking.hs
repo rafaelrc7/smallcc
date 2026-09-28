@@ -18,7 +18,7 @@ import           Data.Maybe                  (fromMaybe, isJust)
 import           Language.C.Annotation       (HasType (getType), Typed (..),
                                               TypedAssignment (..),
                                               ValueCategory (..))
-import           Language.C.Constant         (CIntegerConstant (CInt, CLong),
+import           Language.C.Constant         (CIntegerConstant (CInt, CLong, CUInt, CULong),
                                               Constant (..), constantType)
 import           Language.C.Name             (Identifier)
 import           Language.C.Source           (HasSourceSpan)
@@ -34,7 +34,7 @@ import           Language.C.Syntax           (AssignmentOperator (..),
                                               VarDeclaration (..))
 import           Language.C.Type             (CType (..),
                                               IntegerRank (IntRank, LongRank),
-                                              Signedness (Signed),
+                                              Signedness (Signed, Unsigned),
                                               getCommonType, isIntegerType)
 import           Parser.Phase                (ParsedDeclaration (parsedDeclarationType),
                                               ParsedNode)
@@ -126,10 +126,6 @@ checkFileVariable (VarDeclaration annotation name initialiser storage) = do
 
   symbols <- gets typeCheckerSymbolTable
 
-  -- newInitial <- case initialiser of
-  --   Just expression -> Initial <$> constantOrError expression
-  --   Nothing | storage == Just Extern -> pure NoInitializer
-            -- | otherwise -> pure Tentative
   (global, oldInitial) <- case Map.lookup name symbols of
     Nothing ->
       pure (storage /= Just Static, NoInitializer)
@@ -360,7 +356,7 @@ checkExpression expression = case expression of
         | binaryOperator `elem` [BitShiftLeft, BitShiftRight] ->
             pure leftType
         | otherwise -> case getCommonType leftType (getExpressionType right') of
-            Nothing -> throwError (semanticError annotation IncompatibleTypes)
+            Nothing  -> throwError (semanticError annotation IncompatibleTypes)
             Just typ -> pure typ
     right'' <- case operationOperator of
       Nothing -> convertTo leftType right'
@@ -429,8 +425,10 @@ checkInitializer declared expression =
 zeroConstant :: HasSourceSpan annotation => annotation -> CType -> TypeChecker Constant
 zeroConstant annotation typ =
   IntegerConstant <$> case typ of
-    IntegerType IntRank Signed  -> pure $ CInt 0
-    IntegerType LongRank Signed -> pure $ CLong 0
+    IntegerType IntRank  Signed   -> pure $ CInt   0
+    IntegerType IntRank  Unsigned -> pure $ CUInt  0
+    IntegerType LongRank Signed   -> pure $ CLong  0
+    IntegerType LongRank Unsigned -> pure $ CULong 0
     _ -> throwError $ semanticError annotation IncompatibleTypes
 
 requireLValue :: HasSourceSpan annotation => annotation -> Exp TypeChecked -> TypeChecker ()

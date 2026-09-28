@@ -13,7 +13,8 @@ import           Language.C.Constant    (CIntegerConstant (..), Constant (..),
 import           Language.C.Source      (HasSourceSpan)
 import           Language.C.Syntax
 import           Language.C.Type        (CType (FunctionType, IntegerType),
-                                         IntegerRank (IntRank, LongRank))
+                                         IntegerRank (IntRank, LongRank),
+                                         Signedness (Signed, Unsigned))
 import           SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..),
                                          semanticError)
 
@@ -25,8 +26,10 @@ type SpannedExpressions p =
 
 evaluateConstant :: SpannedExpressions p => Exp p -> Either SemanticError Constant
 evaluateConstant expression = case expression of
-  Cast _ (IntegerType IntRank _)     expr -> cast CInt <$> evaluateConstant expr
-  Cast _ (IntegerType LongRank _)    expr -> cast CLong <$> evaluateConstant expr
+  Cast _ (IntegerType IntRank  Signed)   expr -> cast CInt <$> evaluateConstant expr
+  Cast _ (IntegerType IntRank  Unsigned) expr -> cast CUInt <$> evaluateConstant expr
+  Cast _ (IntegerType LongRank Signed)   expr -> cast CLong <$> evaluateConstant expr
+  Cast _ (IntegerType LongRank Unsigned) expr -> cast CULong <$> evaluateConstant expr
   Cast annotation (FunctionType _ _) _    -> Left (semanticError annotation NotConstantExpression)
 
   Constant _ value -> Right value

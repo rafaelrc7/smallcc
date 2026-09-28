@@ -21,7 +21,9 @@ data CType
   | FunctionType [CType] CType
   deriving (Show, Eq, Ord)
 
-data Signedness = Unsigned | Signed
+data Signedness
+  = Unsigned
+  | Signed
   deriving (Show, Eq, Ord)
 
 data IntegerRank
@@ -54,10 +56,23 @@ isIntegerType (IntegerType _ _) = True
 isIntegerType _                 = False
 
 getCommonType :: CType -> CType -> Maybe CType
-getCommonType typ1 typ2 | typ1 == typ2 =
-  Just typ1
+getCommonType typ1 typ2
+  | typ1 == typ2 = Just typ1
 getCommonType (IntegerType r1 s1) (IntegerType r2 s2) =
-  Just $ IntegerType (max r1 r2) (max s1 s2)
+  Just $ getCommonIntegerType (r1, s1) (r2, s2)
 getCommonType _ _ =
   Nothing
+
+getCommonIntegerType :: (IntegerRank, Signedness) -> (IntegerRank, Signedness) -> CType
+getCommonIntegerType (r1, s1) (r2, s2)
+  | s1 == s2 = IntegerType (max r1 r2) s1
+
+  | s1 == Unsigned && r1 >= r2 = IntegerType r1 s1
+  | s2 == Unsigned && r2 >= r1 = IntegerType r2 s2
+
+  | s1 == Signed && r1 > r2 = IntegerType r1 s1
+  | s2 == Signed && r2 > r1 = IntegerType r2 s2
+
+  | s1 == Signed = IntegerType r1 Unsigned
+  | otherwise = IntegerType r2 Unsigned
 

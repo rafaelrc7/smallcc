@@ -3,29 +3,30 @@
 
 module Semantic.SwitchResolution (resolveSwitches) where
 
-import           Control.Monad.Except        (MonadError (throwError),
-                                              Except, runExcept)
-import           Control.Monad.State.Strict  (StateT, evalStateT, gets, modify')
-import           Data.Map                    (Map)
-import qualified Data.Map                    as Map
-import           Language.C.Annotation       (Annotated (..), HasType (getType),
-                                              Typed, typedAssignmentPrevious)
-import           Language.C.Constant         (CIntegerConstant (CInt, CLong),
-                                              Constant (..), constantInteger)
-import           Language.C.Name             (LabelName)
+import           Control.Monad.Except       (Except, MonadError (throwError),
+                                             runExcept)
+import           Control.Monad.State.Strict (StateT, evalStateT, gets, modify')
+import           Data.Map                   (Map)
+import qualified Data.Map                   as Map
+import           Language.C.Annotation      (Annotated (..), HasType (getType),
+                                             Typed, typedAssignmentPrevious)
+import           Language.C.Constant        (CIntegerConstant (CInt, CLong, CUInt, CULong),
+                                             Constant (..), constantInteger)
+import           Language.C.Name            (LabelName)
 import           Language.C.Syntax
-import           Language.C.Type             (CType (IntegerType),
-                                              IntegerRank (IntRank, LongRank))
-import           SemanticAnalyzer.Error      (SemanticError,
-                                              SemanticErrorKind (..),
-                                              semanticError)
-import           SemanticAnalyzer.Phase      (TypeChecked,
-                                              SwitchLabel (..), SwitchResolved)
+import           Language.C.Type            (CType (IntegerType),
+                                             IntegerRank (IntRank, LongRank),
+                                             Signedness (Signed, Unsigned))
 import           Parser.Phase               (ParsedNode)
 import           Semantic.TypeChecking      (TypeCheckResult (..))
+import           SemanticAnalyzer.Error     (SemanticError,
+                                             SemanticErrorKind (..),
+                                             semanticError)
+import           SemanticAnalyzer.Phase     (SwitchLabel (..), SwitchResolved,
+                                             TypeChecked)
 
 data SwitchState = SwitchState
-  { currentLabels :: Maybe (Map SwitchLabel LabelName)
+  { currentLabels     :: Maybe (Map SwitchLabel LabelName)
   , currentSwitchType :: Maybe CType
   }
 
@@ -143,8 +144,12 @@ switchExpressionAnnotation (Conditional annotation _ _ _) = annotation
 switchExpressionAnnotation (FunctionCall annotation _ _) = annotation
 
 normalizeCaseConstant :: CType -> Constant -> Constant
-normalizeCaseConstant (IntegerType IntRank _) constant =
+normalizeCaseConstant (IntegerType IntRank Signed) constant =
   IntegerConstant (CInt (fromInteger (constantInteger constant)))
-normalizeCaseConstant (IntegerType LongRank _) constant =
+normalizeCaseConstant (IntegerType IntRank Unsigned) constant =
+  IntegerConstant (CUInt (fromInteger (constantInteger constant)))
+normalizeCaseConstant (IntegerType LongRank Signed) constant =
   IntegerConstant (CLong (fromInteger (constantInteger constant)))
+normalizeCaseConstant (IntegerType LongRank Unsigned) constant =
+  IntegerConstant (CULong (fromInteger (constantInteger constant)))
 normalizeCaseConstant _ constant = constant
