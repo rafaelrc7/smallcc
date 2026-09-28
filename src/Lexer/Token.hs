@@ -1,4 +1,5 @@
 {-# LANGUAGE InstanceSigs      #-}
+{-# LANGUAGE NamedFieldPuns    #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Lexer.Token where
@@ -7,6 +8,7 @@ import           Data.Text         (Text)
 import qualified Language.C.Name   as Name
 import           Language.C.Source (HasSourceSpan (..), SourcePosition,
                                     SourceSpan (..), advancePosition)
+import qualified Language.C.Type   as C
 import           Pretty            (PrettyPrinter (..))
 
 type Lexeme = Text
@@ -25,7 +27,7 @@ instance HasSourceSpan Token where
 data TokenType
   = Keyword Keyword
   | Identifier Name.Identifier
-  | IntegerConstant Integer (Maybe IntegerConstantSuffix)
+  | IntegerConstant Integer IntegerConstantSuffix
   | String Text
   | OpenParens
   | CloseParens
@@ -70,13 +72,17 @@ data TokenType
   | Comma
   deriving (Show, Eq)
 
-data IntegerConstantSuffix
-  = IntegerLongSuffix
+data IntegerConstantSuffix = IntegerConstantSuffix
+  { integerConstantSignedness :: Maybe C.Signedness
+  , integerConstantRank       :: Maybe C.IntegerRank
+  }
   deriving (Show, Eq)
 
 data Keyword
   = Int
   | Long
+  | Signed
+  | Unsigned
   | Void
   | Return
   | If
@@ -103,6 +109,8 @@ tokenSpan (Token _ lexeme start) = SourceSpan start (advancePosition lexeme star
 scanKeyword :: Text -> Maybe Keyword
 scanKeyword "int"      = Just Int
 scanKeyword "long"     = Just Long
+scanKeyword "signed"   = Just Signed
+scanKeyword "unsigned" = Just Unsigned
 scanKeyword "void"     = Just Void
 scanKeyword "return"   = Just Return
 scanKeyword "if"       = Just If
@@ -170,12 +178,24 @@ instance PrettyPrinter TokenType where
 
 instance PrettyPrinter IntegerConstantSuffix where
   pretty :: IntegerConstantSuffix -> Text
-  pretty IntegerLongSuffix = "l"
+  pretty (IntegerConstantSuffix { integerConstantSignedness, integerConstantRank }) =
+      signedness <> rank
+    where
+      signedness = case integerConstantSignedness of
+        Nothing         -> ""
+        Just C.Signed   -> ""
+        Just C.Unsigned -> "u"
+      rank = case integerConstantRank of
+        Nothing         -> ""
+        Just C.IntRank  -> ""
+        Just C.LongRank -> "l"
 
 instance PrettyPrinter Keyword where
   pretty :: Keyword -> Text
   pretty Int      = "int"
   pretty Long     = "long"
+  pretty Signed   = "signed"
+  pretty Unsigned = "unsigned"
   pretty Void     = "void"
   pretty Return   = "return"
   pretty If       = "if"

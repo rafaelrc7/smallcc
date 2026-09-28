@@ -1,4 +1,5 @@
 {-# LANGUAGE LambdaCase        #-}
+{-# LANGUAGE NamedFieldPuns    #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Lexer.Scanner where
@@ -10,11 +11,13 @@ import           Control.Monad.State  (MonadState (get, put), State, modify)
 import           Data.Char            (isAlpha, isDigit, isSpace)
 import           Data.Functor         ((<&>))
 import           Data.Int             (Int64)
+import           Data.Maybe           (isJust)
 import qualified Data.Text            as T
 import qualified Data.Text.Lazy       as L
 import qualified Data.Text.Read       as T
 import qualified Language.C.Name
 import           Language.C.Source    (SourcePosition (..))
+import qualified Language.C.Type      as C
 import           Lexer.Error          (LexerError (..), LexerErrorType (..))
 import           Lexer.Token          (IntegerConstantSuffix (..), Lexeme,
                                        Token (..), TokenType (..), scanKeyword)
@@ -140,7 +143,7 @@ scanLineMarker = do
   modify resetLexeme
   line <-
     scanIntegerConstant >>= \case
-      Token (IntegerConstant l Nothing) _ _ -> return l
+      Token (IntegerConstant l (IntegerConstantSuffix Nothing Nothing)) _ _ -> return l
       _ -> err MalformedToken
 
   expect ' '
@@ -186,32 +189,44 @@ peekSymbol =
 scanIntegerConstant :: LexerMonad Token
 scanIntegerConstant =
   peekSymbol >>= \case
-    Nothing -> emitConstant Nothing
+    Nothing -> emitConstant emptySuffix
     Just s
-      | isBoundary s -> emitConstant Nothing
+      | isBoundary s -> emitConstant emptySuffix
       | isDigit s -> consumeSymbol >> scanIntegerConstant
-      | otherwise -> Just <$> scanSuffix s >>= emitConstant
+      | otherwise -> scanSuffixes >>= emitConstant
   where
-    scanSuffix :: Char -> LexerMonad IntegerConstantSuffix
-    scanSuffix suffixSymbol = do
-      suffix <- case suffixSymbol of
-          'l' -> return IntegerLongSuffix
-          'L' -> return IntegerLongSuffix
-          _   -> scanUnknownToken
-      void consumeSymbol
-      peekSymbol >>= \case
-        Nothing -> return suffix
-        Just s
-          | isBoundary s -> return suffix
-          | otherwise -> scanUnknownToken
+    emptySuffix = IntegerConstantSuffix Nothing Nothing
 
-    emitConstant :: Maybe IntegerConstantSuffix -> LexerMonad Token
+    scanSuffixes :: LexerMonad IntegerConstantSuffix
+    scanSuffixes = scanSuffix emptySuffix
+
+    scanSuffix :: IntegerConstantSuffix -> LexerMonad IntegerConstantSuffix
+    scanSuffix suffixes@(IntegerConstantSuffix {integerConstantRank, integerConstantSignedness}) =
+      peekSymbol >>= \case
+        Nothing -> pure suffixes
+        Just s
+          | s == 'l' || s == 'L' -> do
+              when (isJust integerConstantRank) scanUnknownToken
+              void consumeSymbol
+              scanSuffix
+                suffixes {integerConstantRank = Just C.LongRank}
+
+          | s == 'u' || s == 'U' -> do
+              when (isJust integerConstantSignedness ) scanUnknownToken
+              void consumeSymbol
+              scanSuffix
+                suffixes {integerConstantSignedness = Just C.Unsigned}
+
+          | isBoundary s ->
+              pure suffixes
+
+          | otherwise ->
+              scanUnknownToken
+
+    emitConstant :: IntegerConstantSuffix -> LexerMonad Token
     emitConstant suffix =
       get >>= \(LexerState (RemainingBuffer _ _) (CurrentLexeme l _)) -> do
-        let digits = case suffix of
-              Nothing -> l
-              Just _  -> T.dropEnd 1 l
-
+        let digits = T.takeWhile isDigit l
         case T.decimal digits of
           Right (value, r)
             | T.null r -> ret $ IntegerConstant value suffix
