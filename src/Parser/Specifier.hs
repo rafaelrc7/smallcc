@@ -22,14 +22,18 @@ data DeclarationSpecifier
   deriving (Show, Eq, Ord)
 
 data TypeSpecifier
-  = LongSpecifier
+  = UnsignedSpecifier
+  | SignedSpecifier
+  | LongSpecifier
   | IntSpecifier
   deriving (Show, Eq, Ord)
 
 parseTypeSpecifier :: Parser TypeSpecifier
 parseTypeSpecifier =
-      (expect (Token.Keyword Token.Int) $> IntSpecifier)
-  <|> (expect (Token.Keyword Token.Long) $> LongSpecifier)
+      (expect (Token.Keyword Token.Int)      $> IntSpecifier)
+  <|> (expect (Token.Keyword Token.Long)     $> LongSpecifier)
+  <|> (expect (Token.Keyword Token.Signed)   $> SignedSpecifier)
+  <|> (expect (Token.Keyword Token.Unsigned) $> UnsignedSpecifier)
 
 parseStorageSpecifier :: Parser StorageClass
 parseStorageSpecifier =
@@ -58,9 +62,21 @@ parseTypeSpecifiers = do
 
 normalizeType :: SourceSpan -> [TypeSpecifier] -> Parser CType
 normalizeType span' [] = throwError (parserDiagnostic (Just span') MissingTypeSpecifier)
+
+normalizeType _ [SignedSpecifier] = return $ IntegerType IntRank Signed
+normalizeType _ [UnsignedSpecifier] = return $ IntegerType IntRank Unsigned
+
 normalizeType _ [IntSpecifier] = return $ IntegerType IntRank Signed
+normalizeType _ [SignedSpecifier, IntSpecifier] = return $ IntegerType IntRank Signed
+normalizeType _ [UnsignedSpecifier, IntSpecifier] = return $ IntegerType IntRank Unsigned
+
 normalizeType _ [LongSpecifier] = return $ IntegerType LongRank Signed
 normalizeType _ [LongSpecifier, IntSpecifier] = return $ IntegerType LongRank Signed
+normalizeType _ [SignedSpecifier, LongSpecifier] = return $ IntegerType LongRank Signed
+normalizeType _ [SignedSpecifier, LongSpecifier, IntSpecifier] = return $ IntegerType LongRank Signed
+normalizeType _ [UnsignedSpecifier, LongSpecifier] = return $ IntegerType LongRank Unsigned
+normalizeType _ [UnsignedSpecifier, LongSpecifier, IntSpecifier] = return $ IntegerType LongRank Unsigned
+
 normalizeType span' _ = throwError (parserDiagnostic (Just span') InvalidTypeSpecifier)
 
 normalizeStorage :: SourceSpan -> [StorageClass] -> Parser (Maybe StorageClass)

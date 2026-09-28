@@ -7,6 +7,7 @@ module Pretty where
 import           Data.Int  (Int32, Int64)
 import           Data.Text (Text, pack)
 import qualified Data.Text as T
+import           Data.Word (Word32, Word64)
 
 class PrettyPrinter a where
   pretty :: a -> Text
@@ -29,6 +30,14 @@ instance PrettyPrinter Int64 where
 
 instance PrettyPrinter Integer where
   pretty :: Integer -> Text
+  pretty = pack . show
+
+instance PrettyPrinter Word64 where
+  pretty :: Word64 -> Text
+  pretty = pack . show
+
+instance PrettyPrinter Word32 where
+  pretty :: Word32 -> Text
   pretty = pack . show
 
 instance PrettyPrinter Char where

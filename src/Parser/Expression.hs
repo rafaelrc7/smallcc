@@ -11,6 +11,8 @@ import           Control.Applicative  (Alternative (..), many)
 import           Control.Monad.Except (throwError)
 import           Data.Functor         (($>))
 import           Data.Int             (Int32, Int64)
+import           Data.Maybe           (fromMaybe)
+import           Data.Word            (Word32, Word64)
 import           Language.C.Constant  (CIntegerConstant (..), Constant (..))
 import           Language.C.Name      (Identifier)
 import           Language.C.Source    (SourceSpan (..))
@@ -21,6 +23,7 @@ import           Language.C.Syntax    (AssignmentOperator (..),
                                        UnaryAssignmentOperator (PostDecrement, PostIncrement, PreDecrement, PreIncrement),
                                        UnaryOperator (Complement, Negate, Not, UnaryAssignmentOperator),
                                        precedence)
+import qualified Language.C.Type      as C
 import           Lexer.Token          (Token (..), TokenType, tokenSpan,
                                        tokenType)
 import qualified Lexer.Token          as Token
@@ -99,7 +102,7 @@ parseCastExpression = peekTokens >>= \case
   opening : next : _
     | tokenType opening == Token.OpenParens
     , tokenType next `elem`
-        [Token.Keyword Token.Int, Token.Keyword Token.Long] -> do
+        [Token.Keyword Token.Signed, Token.Keyword Token.Unsigned, Token.Keyword Token.Int, Token.Keyword Token.Long] -> do
           ((typ, operand), span') <- withSpan $ do
             _ <- expect Token.OpenParens
             (typ, _) <- parseTypeSpecifiers
@@ -151,18 +154,50 @@ parsePrimaryExpression = peekToken >>= \case
 
 parseIntegerConstant :: Parser Constant
 parseIntegerConstant = peekToken >>= \case
-  Just token@(Token (Token.IntegerConstant value (Just Token.IntegerLongSuffix)) _ _)
-    | value <= toInteger (maxBound :: Int64) ->
-        consumeToken $> IntegerConstant (CLong (fromInteger value))
-    | otherwise -> throwError (parserDiagnostic (Just (tokenSpan token)) (IntegerConstantOutOfRange value))
-  Just token@(Token (Token.IntegerConstant value Nothing) _ _)
-    | value <= toInteger (maxBound :: Int32) ->
-        consumeToken $> IntegerConstant (CInt (fromInteger value))
-    | value <= toInteger (maxBound :: Int64) ->
-        consumeToken $> IntegerConstant (CLong (fromInteger value))
-    | otherwise -> throwError (parserDiagnostic (Just (tokenSpan token)) (IntegerConstantOutOfRange value))
-  Just token -> throwError (unexpectedToken "<constant>" token)
-  Nothing -> throwError (unexpectedEOF "<constant>")
+  Just token@(Token (Token.IntegerConstant value suffix) _ _) ->
+    case classifyIntegerConstant value suffix of
+      Just constant ->
+        consumeToken $> constant
+      Nothing ->
+        throwError $
+          parserDiagnostic
+            (Just (tokenSpan token))
+            (IntegerConstantOutOfRange value)
+
+  Just token ->
+    throwError (unexpectedToken "<constant>" token)
+
+  Nothing ->
+    throwError (unexpectedEOF "<constant>")
+
+classifyIntegerConstant :: Integer -> Token.IntegerConstantSuffix -> Maybe Constant
+classifyIntegerConstant value (Token.IntegerConstantSuffix signedness rank) =
+  case (actualSignedness, actualRank) of
+    (C.Signed, C.IntRank)
+      | fitsInt   -> Just $ IntegerConstant (CInt (fromInteger value))
+      | fitsLong  -> Just $ IntegerConstant (CLong (fromInteger value))
+      | otherwise -> Nothing
+
+    (C.Unsigned, C.IntRank)
+      | fitsUInt  -> Just $ IntegerConstant (CUInt (fromInteger value))
+      | fitsULong -> Just $ IntegerConstant (CULong (fromInteger value))
+      | otherwise -> Nothing
+
+    (C.Signed, C.LongRank)
+      | fitsLong  -> Just $ IntegerConstant (CLong (fromInteger value))
+      | otherwise -> Nothing
+
+    (C.Unsigned, C.LongRank)
+      | fitsULong -> Just $ IntegerConstant (CULong (fromInteger value))
+      | otherwise -> Nothing
+  where
+    actualSignedness = fromMaybe C.Signed signedness
+    actualRank = fromMaybe C.IntRank rank
+
+    fitsInt   = value <= toInteger (maxBound :: Int32)
+    fitsUInt  = value <= toInteger (maxBound :: Word32)
+    fitsLong  = value <= toInteger (maxBound :: Int64)
+    fitsULong = value <= toInteger (maxBound :: Word64)
 
 parseIdentifier :: Parser Identifier
 parseIdentifier = peekToken >>= \case

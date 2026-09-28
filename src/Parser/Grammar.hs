@@ -103,7 +103,7 @@ parseBlockItem = startsDeclaration >>= \case
 startsDeclaration :: Parser Bool
 startsDeclaration = peekToken >>= \case
   Just (Token (Token.Keyword keyword) _ _)
-    -> pure (keyword `elem` [Token.Int, Token.Long, Token.Static, Token.Extern])
+    -> pure (keyword `elem` [Token.Signed, Token.Unsigned, Token.Int, Token.Long, Token.Static, Token.Extern])
   _ -> pure False
 
 parseStatement :: Parser (Statement ParserPhase)
