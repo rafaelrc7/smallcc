@@ -43,7 +43,7 @@ import           Semantic.Symbol
 import           SemanticAnalyzer.Error      (SemanticError,
                                               SemanticErrorKind (..),
                                               semanticError)
-import           SemanticAnalyzer.Phase      (SwitchResolved, TypeChecked)
+import           SemanticAnalyzer.Phase      (ControlFlowResolved, TypeChecked)
 
 data TypeCheckResult p = TypeCheckResult
   { typedProgram :: Program p,
@@ -70,25 +70,25 @@ convertTo targetType expr = do
         targetType
         expr
 
-typeCheck :: Program SwitchResolved -> Either SemanticError (TypeCheckResult TypeChecked)
+typeCheck :: Program ControlFlowResolved -> Either SemanticError (TypeCheckResult TypeChecked)
 typeCheck program = runExcept $ do
   (program', state) <- runStateT (checkProgram program) emptyState
   pure (TypeCheckResult program' (typeCheckerSymbolTable state))
 
-checkProgram  :: Program SwitchResolved -> TypeChecker (Program TypeChecked)
+checkProgram  :: Program ControlFlowResolved -> TypeChecker (Program TypeChecked)
 checkProgram (Program declarations) = Program <$> mapM checkFileDeclaration declarations
 
-checkFileDeclaration :: Declaration SwitchResolved -> TypeChecker (Declaration TypeChecked)
+checkFileDeclaration :: Declaration ControlFlowResolved -> TypeChecker (Declaration TypeChecked)
 checkFileDeclaration declaration = case declaration of
   FunDecl value -> FunDecl <$> checkFunction value
   VarDecl value -> VarDecl <$> checkFileVariable value
 
-checkLocalDeclaration :: Declaration SwitchResolved -> TypeChecker (Declaration TypeChecked)
+checkLocalDeclaration :: Declaration ControlFlowResolved -> TypeChecker (Declaration TypeChecked)
 checkLocalDeclaration declaration = case declaration of
   FunDecl value -> FunDecl <$> checkLocalFunction value
   VarDecl value -> VarDecl <$> checkLocalVariable value
 
-checkFunction  :: FunctionDeclaration SwitchResolved -> TypeChecker (FunctionDeclaration TypeChecked)
+checkFunction  :: FunctionDeclaration ControlFlowResolved -> TypeChecker (FunctionDeclaration TypeChecked)
 checkFunction (FunctionDeclaration annotation name parameters body storage) = do
   symbols <- gets typeCheckerSymbolTable
   let declared = parsedDeclarationType annotation
@@ -115,12 +115,12 @@ checkFunction (FunctionDeclaration annotation name parameters body storage) = do
       pure (FunctionDeclaration (Typed annotation declared RValue) name parameters body' storage)
     _ -> throwError (semanticError annotation IncompatibleTypes)
 
-checkLocalFunction :: FunctionDeclaration SwitchResolved -> TypeChecker (FunctionDeclaration TypeChecked)
+checkLocalFunction :: FunctionDeclaration ControlFlowResolved -> TypeChecker (FunctionDeclaration TypeChecked)
 checkLocalFunction declaration@(FunctionDeclaration annotation _ _ _ storage) = do
   when (storage == Just Static) (throwError (semanticError annotation IncompatibleTypes))
   checkFunction declaration
 
-checkFileVariable :: VarDeclaration SwitchResolved -> TypeChecker (VarDeclaration TypeChecked)
+checkFileVariable :: VarDeclaration ControlFlowResolved -> TypeChecker (VarDeclaration TypeChecked)
 checkFileVariable (VarDeclaration annotation name initialiser storage) = do
   let declared = parsedDeclarationType annotation
 
@@ -169,7 +169,7 @@ checkFileVariable (VarDeclaration annotation name initialiser storage) = do
     VarDeclaration (Typed annotation declared LValue)
       name initialiser' storage
 
-checkLocalVariable :: VarDeclaration SwitchResolved -> TypeChecker (VarDeclaration TypeChecked)
+checkLocalVariable :: VarDeclaration ControlFlowResolved -> TypeChecker (VarDeclaration TypeChecked)
 checkLocalVariable (VarDeclaration annotation name initialiser storage) = do
   let declared = parsedDeclarationType annotation
   initialiser' <- case storage of
@@ -234,20 +234,20 @@ lookupSymbolAt annotation name = do
   symbols <- gets typeCheckerSymbolTable
   maybe (throwError (semanticError annotation (MissingSymbol name))) pure (Map.lookup name symbols)
 
-checkBlock :: Block SwitchResolved -> TypeChecker (Block TypeChecked)
+checkBlock :: Block ControlFlowResolved -> TypeChecker (Block TypeChecked)
 checkBlock (Block items) = Block <$> mapM checkBlockItem items
 
-checkBlockItem :: BlockItem SwitchResolved -> TypeChecker (BlockItem TypeChecked)
+checkBlockItem :: BlockItem ControlFlowResolved -> TypeChecker (BlockItem TypeChecked)
 checkBlockItem item = case item of
   BlockDeclaration declaration -> BlockDeclaration <$> checkLocalDeclaration declaration
   BlockStatement statement -> BlockStatement <$> checkStatement statement
 
-checkStatement :: Statement SwitchResolved -> TypeChecker (Statement TypeChecked)
+checkStatement :: Statement ControlFlowResolved -> TypeChecker (Statement TypeChecked)
 checkStatement statement = case statement of
   LabeledStatement label body -> LabeledStatement <$> checkLabel label <*> checkStatement body
   UnlabeledStatement body -> UnlabeledStatement <$> checkUnlabeled body
 
-checkUnlabeled :: UnlabeledStatement SwitchResolved -> TypeChecker (UnlabeledStatement TypeChecked)
+checkUnlabeled :: UnlabeledStatement ControlFlowResolved -> TypeChecker (UnlabeledStatement TypeChecked)
 checkUnlabeled statement = case statement of
   Expression annotation expression -> do
     expression' <- checkExpression expression
@@ -269,20 +269,23 @@ checkUnlabeled statement = case statement of
         expression' <- checkExpression expression
         Return annotation <$> convertTo returnTyp expression'
 
-checkForInit :: ForInit SwitchResolved -> TypeChecker (ForInit TypeChecked)
+checkForInit :: ForInit ControlFlowResolved -> TypeChecker (ForInit TypeChecked)
 checkForInit initial = case initial of
   InitDecl declaration@(VarDeclaration annotation _ _ storage) -> do
     when (isJust storage) (throwError (semanticError annotation IncompatibleTypes))
     InitDecl <$> checkLocalVariable declaration
   InitExp expression -> InitExp <$> traverse checkExpression expression
 
-checkLabel :: Label SwitchResolved -> TypeChecker (Label TypeChecked)
+checkLabel :: Label ControlFlowResolved -> TypeChecker (Label TypeChecked)
 checkLabel label = case label of
   Label annotation name    -> pure (Label annotation name)
-  Case annotation constant -> pure (Case annotation constant)
+  Case annotation expression -> do
+    expression' <- checkExpression expression
+    constant <- constantOrError expression'
+    pure (Case annotation constant)
   Default annotation       -> pure (Default annotation)
 
-checkExpression :: Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
+checkExpression :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
 checkExpression expression = case expression of
   Constant annotation value -> do
     let typ = constantType value
@@ -388,7 +391,7 @@ checkExpression expression = case expression of
         pure $ FunctionCall (Typed annotation resultType RValue) name arguments'
       _ -> throwError (semanticError annotation VariableUsedAsFunction))
 
-checkScalar :: Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
+checkScalar :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
 checkScalar expr = do
   expr' <- checkExpression expr
   let typ = getExpressionType expr'
@@ -397,7 +400,7 @@ checkScalar expr = do
     else throwError $
       semanticError (switchExpressionAnnotation expr) IncompatibleTypes
 
-checkInteger :: Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
+checkInteger :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
 checkInteger expr = do
   expr' <- checkExpression expr
   let typ = getExpressionType expr'
@@ -419,7 +422,7 @@ assignmentBinaryOperator BitXORAssign        = Just BitXOR
 assignmentBinaryOperator BitShiftLeftAssign  = Just BitShiftLeft
 assignmentBinaryOperator BitShiftRightAssign = Just BitShiftRight
 
-checkInitializer :: CType -> Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
+checkInitializer :: CType -> Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
 checkInitializer declared expression =
   checkExpression expression >>= convertTo declared
 
@@ -465,7 +468,7 @@ typedExpressionAnnotation expression = case expression of
   Conditional annotation _ _ _ -> annotation
   FunctionCall annotation _ _  -> annotation
 
-switchExpressionAnnotation :: Exp SwitchResolved -> ParsedNode
+switchExpressionAnnotation :: Exp ControlFlowResolved -> ParsedNode
 switchExpressionAnnotation expression = case expression of
   Constant annotation _        -> annotation
   Cast annotation _ _          -> annotation

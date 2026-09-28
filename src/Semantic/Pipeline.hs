@@ -9,12 +9,12 @@ import           Semantic.SwitchResolution      (resolveSwitches)
 import           Semantic.TypeChecking          (TypeCheckResult (..),
                                                  typeCheck)
 import           SemanticAnalyzer.Error         (SemanticError)
-import           SemanticAnalyzer.Phase         (TypeChecked)
+import           SemanticAnalyzer.Phase         (SwitchResolved)
 
-analyze :: Program ParserPhase -> Either SemanticError (TypeCheckResult TypeChecked)
+analyze :: Program ParserPhase -> Either SemanticError (TypeCheckResult SwitchResolved)
 analyze program =
   resolveIdentifiers program
     >>= resolveGotos
     >>= resolveControlFlow
-    >>= resolveSwitches
     >>= typeCheck
+    >>= resolveSwitches

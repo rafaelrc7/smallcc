@@ -77,24 +77,25 @@ data SwitchLabel = SCase Constant | SDefault
 
 type instance X SwitchResolved point = SwitchResolvedX point
 type family SwitchResolvedX point where
-  SwitchResolvedX 'AtSwitch = Annotated (ControlFlowResolvedX 'AtSwitch) (Map SwitchLabel LabelName)
+  SwitchResolvedX 'AtSwitch = Annotated (TypeCheckedX 'AtSwitch) (Map SwitchLabel LabelName)
   SwitchResolvedX 'AtCaseValue = Constant
-  SwitchResolvedX point = ControlFlowResolvedX point
+  SwitchResolvedX point = TypeCheckedX point
 
 type instance X TypeChecked point = TypeCheckedX point
 type family TypeCheckedX point where
-  TypeCheckedX 'AtExpression = Typed (SwitchResolvedX 'AtExpression)
-  TypeCheckedX 'AtCast = Typed (SwitchResolvedX 'AtCast)
-  TypeCheckedX 'AtConstant = Typed (SwitchResolvedX 'AtConstant)
-  TypeCheckedX 'AtVar = Typed (SwitchResolvedX 'AtVar)
-  TypeCheckedX 'AtUnary = Typed (SwitchResolvedX 'AtUnary)
-  TypeCheckedX 'AtBinary = Typed (SwitchResolvedX 'AtBinary)
-  TypeCheckedX 'AtAssignment = TypedAssignment (SwitchResolvedX 'AtAssignment)
-  TypeCheckedX 'AtConditional = Typed (SwitchResolvedX 'AtConditional)
-  TypeCheckedX 'AtFunctionCall = Typed (SwitchResolvedX 'AtFunctionCall)
-  TypeCheckedX 'AtFunDecl = Typed (SwitchResolvedX 'AtFunDecl)
-  TypeCheckedX 'AtVarDecl = Typed (SwitchResolvedX 'AtVarDecl)
-  TypeCheckedX point = SwitchResolvedX point
+  TypeCheckedX 'AtExpression = Typed (ControlFlowResolvedX 'AtExpression)
+  TypeCheckedX 'AtCast = Typed (ControlFlowResolvedX 'AtCast)
+  TypeCheckedX 'AtConstant = Typed (ControlFlowResolvedX 'AtConstant)
+  TypeCheckedX 'AtVar = Typed (ControlFlowResolvedX 'AtVar)
+  TypeCheckedX 'AtUnary = Typed (ControlFlowResolvedX 'AtUnary)
+  TypeCheckedX 'AtBinary = Typed (ControlFlowResolvedX 'AtBinary)
+  TypeCheckedX 'AtAssignment = TypedAssignment (ControlFlowResolvedX 'AtAssignment)
+  TypeCheckedX 'AtConditional = Typed (ControlFlowResolvedX 'AtConditional)
+  TypeCheckedX 'AtFunctionCall = Typed (ControlFlowResolvedX 'AtFunctionCall)
+  TypeCheckedX 'AtFunDecl = Typed (ControlFlowResolvedX 'AtFunDecl)
+  TypeCheckedX 'AtVarDecl = Typed (ControlFlowResolvedX 'AtVarDecl)
+  TypeCheckedX 'AtCaseValue = Constant
+  TypeCheckedX point = ControlFlowResolvedX point
 
 type TypedExpressions p =
   ( HasType (XConstant p), HasType (XCast p), HasType (XVar p), HasType (XUnary p),
