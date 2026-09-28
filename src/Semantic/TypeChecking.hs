@@ -16,12 +16,14 @@ import           Control.Monad.State.Strict  (StateT, gets, modify', runStateT)
 import qualified Data.Map                    as Map
 import           Data.Maybe                  (fromMaybe, isJust)
 import           Language.C.Annotation       (HasType (getType), Typed (..),
+                                              TypedAssignment (..),
                                               ValueCategory (..))
 import           Language.C.Constant         (CIntegerConstant (CInt, CLong),
                                               Constant (..), constantType)
 import           Language.C.Name             (Identifier)
 import           Language.C.Source           (HasSourceSpan)
-import           Language.C.Syntax           (BinaryOperator (..), Block (..),
+import           Language.C.Syntax           (AssignmentOperator (..),
+                                              BinaryOperator (..), Block (..),
                                               BlockItem (..), Declaration (..),
                                               Exp (..), ForInit (..),
                                               FunctionDeclaration (..),
@@ -346,9 +348,25 @@ checkExpression expression = case expression of
   Assignment annotation left operator right -> do
     left' <- checkExpression left
     requireLValue annotation left'
-    let typ = getExpressionType left'
-    right' <- checkExpression right >>= convertTo typ
-    pure $ Assignment (Typed annotation typ RValue) left' operator right'
+    right' <- checkExpression right
+    let leftType = getExpressionType left'
+        operationOperator = assignmentBinaryOperator operator
+    operationType <- case operationOperator of
+      Nothing -> pure leftType
+      Just binaryOperator
+        | binaryOperator `elem` [BitShiftLeft, BitShiftRight] ->
+            pure leftType
+        | otherwise -> case getCommonType leftType (getExpressionType right') of
+            Nothing -> throwError (semanticError annotation IncompatibleTypes)
+            Just typ -> pure typ
+    right'' <- case operationOperator of
+      Nothing -> convertTo leftType right'
+      Just binaryOperator
+        | binaryOperator `elem` [BitShiftLeft, BitShiftRight] -> pure right'
+        | otherwise -> convertTo operationType right'
+    pure $ Assignment
+      (TypedAssignment (Typed annotation leftType RValue) operationType)
+      left' operator right''
 
   Conditional annotation condition consequent alternative -> do
     condition' <- checkScalar condition
@@ -387,6 +405,19 @@ checkInteger expr = do
     then pure expr'
     else throwError $
       semanticError (switchExpressionAnnotation expr) IncompatibleTypes
+
+assignmentBinaryOperator :: AssignmentOperator -> Maybe BinaryOperator
+assignmentBinaryOperator Assign              = Nothing
+assignmentBinaryOperator AddAssign           = Just Add
+assignmentBinaryOperator SubAssign           = Just Subtract
+assignmentBinaryOperator MulAssign           = Just Multiply
+assignmentBinaryOperator DivAssign           = Just Divide
+assignmentBinaryOperator RemAssign           = Just Remainder
+assignmentBinaryOperator BitAndAssign        = Just BitAnd
+assignmentBinaryOperator BitOrAssign         = Just BitOr
+assignmentBinaryOperator BitXORAssign        = Just BitXOR
+assignmentBinaryOperator BitShiftLeftAssign  = Just BitShiftLeft
+assignmentBinaryOperator BitShiftRightAssign = Just BitShiftRight
 
 checkInitializer :: CType -> Exp SwitchResolved -> TypeChecker (Exp TypeChecked)
 checkInitializer declared expression =
@@ -430,7 +461,7 @@ typedExpressionAnnotation expression = case expression of
   Var annotation _             -> annotation
   Unary annotation _ _         -> annotation
   Binary annotation _ _ _      -> annotation
-  Assignment annotation _ _ _  -> annotation
+  Assignment annotation _ _ _  -> typedAssignmentPrevious annotation
   Conditional annotation _ _ _ -> annotation
   FunctionCall annotation _ _  -> annotation
 

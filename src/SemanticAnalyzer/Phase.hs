@@ -26,7 +26,8 @@ module SemanticAnalyzer.Phase
 where
 
 import           Data.Map              (Map)
-import           Language.C.Annotation (Annotated, HasType, Typed)
+import           Language.C.Annotation (Annotated, HasOperationType, HasType,
+                                        Typed, TypedAssignment)
 import qualified Language.C.Annotation as Annotation
 import           Language.C.Constant   (Constant)
 import           Language.C.Name       (LabelName)
@@ -88,7 +89,7 @@ type family TypeCheckedX point where
   TypeCheckedX 'AtVar = Typed (SwitchResolvedX 'AtVar)
   TypeCheckedX 'AtUnary = Typed (SwitchResolvedX 'AtUnary)
   TypeCheckedX 'AtBinary = Typed (SwitchResolvedX 'AtBinary)
-  TypeCheckedX 'AtAssignment = Typed (SwitchResolvedX 'AtAssignment)
+  TypeCheckedX 'AtAssignment = TypedAssignment (SwitchResolvedX 'AtAssignment)
   TypeCheckedX 'AtConditional = Typed (SwitchResolvedX 'AtConditional)
   TypeCheckedX 'AtFunctionCall = Typed (SwitchResolvedX 'AtFunctionCall)
   TypeCheckedX 'AtFunDecl = Typed (SwitchResolvedX 'AtFunDecl)
@@ -103,6 +104,7 @@ type TypedExpressions p =
 
 type LowerablePhase p =
   ( TypedExpressions p, HasType (XFunDecl p), HasType (XVarDecl p),
+    HasOperationType (XAssignment p),
     HasResolvedLabel (XGoto p), HasResolvedLabel (XLabel p),
     HasResolvedLabel (XWhile p), HasResolvedLabel (XDoWhile p),
     HasResolvedLabel (XFor p), HasResolvedLabel (XContinue p),

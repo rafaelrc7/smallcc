@@ -11,7 +11,8 @@ import qualified Data.Map                   as Map
 import           Data.Maybe                 (fromMaybe, mapMaybe)
 import           Data.Text                  (Text)
 import qualified Data.Text                  as T
-import           Language.C.Annotation      (HasType (getType))
+import           Language.C.Annotation      (HasOperationType (getOperationType),
+                                             HasType (getType))
 import qualified Language.C.Constant        as CC
 import           Language.C.Name            (Identifier, LabelName (..),
                                              TemporaryId (..), UniqueId (..),
@@ -279,8 +280,12 @@ lowerExpression expression = case expression of
   C.Assignment annotation left operator right -> do
     destination <- lowerExpression left
     source <- lowerExpression right
-    temporary <- newTemporary (getType annotation)
-    emitMany [Binary (assignmentOperator operator) destination source temporary, Copy temporary destination]
+    let operationType = getOperationType annotation
+    operationLeft <- convertValue operationType destination
+    temporary <- newTemporary operationType
+    emit (Binary (assignmentOperator operator) operationLeft source temporary)
+    result <- convertValue (getType annotation) temporary
+    emit (Copy result destination)
     pure destination
   C.FunctionCall annotation name arguments -> do
     values <- mapM lowerExpression arguments
@@ -365,6 +370,22 @@ valueType (Variable name) = do
     Just symbol -> pure (symbolType symbol)
     Nothing ->
       error "TACKY invariant violated: value missing from symbol table"
+
+convertValue :: CType -> Value -> Lower Value
+convertValue target value = do
+  source <- valueType value
+  if source == target
+    then pure value
+    else do
+      destination <- newTemporary target
+      case (source, target) of
+        (IntegerType IntRank Signed, IntegerType LongRank Signed) ->
+          emit (SignExtend value destination)
+        (IntegerType LongRank Signed, IntegerType IntRank Signed) ->
+          emit (Truncate value destination)
+        _ ->
+          error "Unsupported TACKY conversion"
+      pure destination
 
 integerConstant :: CType -> Integer -> CC.Constant
 integerConstant typ value = case typ of
