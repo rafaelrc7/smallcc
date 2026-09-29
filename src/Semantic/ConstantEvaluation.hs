@@ -1,18 +1,22 @@
 {-# LANGUAGE ConstraintKinds  #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase       #-}
+{-# LANGUAGE RankNTypes       #-}
 
 module Semantic.ConstantEvaluation (evaluateConstant) where
 
 import           Control.Arrow          ((>>>))
-import           Data.Bits              (complement, shiftL, shiftR, xor, (.&.),
-                                         (.|.))
-import           Language.C.Constant    (CIntegerConstant (..), Constant (..),
-                                         constantInteger, constantMap,
-                                         constantVal, constantZip, constantZip')
+import           Data.Bits              (Bits, complement, shiftL, shiftR, xor,
+                                         (.&.), (.|.))
+import           Language.C.Constant    (CFloatingConstant (..),
+                                         CIntegerConstant (..), Constant (..),
+                                         constantInteger, floatingConstantVal,
+                                         integerConstantMap, integerConstantVal,
+                                         integerConstantZip)
 import           Language.C.Source      (HasSourceSpan)
 import           Language.C.Syntax
-import           Language.C.Type        (CType (FunctionType, IntegerType),
+import           Language.C.Type        (CType (FloatingType, FunctionType, IntegerType),
+                                         FloatingRank (DoubleRank),
                                          IntegerRank (IntRank, LongRank),
                                          Signedness (Signed, Unsigned))
 import           SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..),
@@ -26,16 +30,20 @@ type SpannedExpressions p =
 
 evaluateConstant :: SpannedExpressions p => Exp p -> Either SemanticError Constant
 evaluateConstant expression = case expression of
-  Cast _ (IntegerType IntRank  Signed)   expr -> cast CInt <$> evaluateConstant expr
-  Cast _ (IntegerType IntRank  Unsigned) expr -> cast CUInt <$> evaluateConstant expr
-  Cast _ (IntegerType LongRank Signed)   expr -> cast CLong <$> evaluateConstant expr
-  Cast _ (IntegerType LongRank Unsigned) expr -> cast CULong <$> evaluateConstant expr
-  Cast annotation (FunctionType _ _) _    -> Left (semanticError annotation NotConstantExpression)
+  Cast _ (IntegerType IntRank  Signed)   expr -> castInteger CInt <$> evaluateConstant expr
+  Cast _ (IntegerType IntRank  Unsigned) expr -> castInteger CUInt <$> evaluateConstant expr
+  Cast _ (IntegerType LongRank Signed)   expr -> castInteger CLong <$> evaluateConstant expr
+  Cast _ (IntegerType LongRank Unsigned) expr -> castInteger CULong <$> evaluateConstant expr
+  Cast _ (FloatingType DoubleRank)       expr -> castDouble <$> evaluateConstant expr
+  Cast annotation (FunctionType _ _) _   -> Left (semanticError annotation NotConstantExpression)
 
   Constant _ value -> Right value
 
-  Unary _ Complement operand -> constantMap complement <$> evaluateConstant operand
-  Unary _ Negate     operand -> constantMap negate <$> evaluateConstant operand
+  Unary annotation Complement operand -> do
+    value <- evaluateConstant operand
+    integerConstant <- integerOrError annotation value
+    pure $ IntegerConstant (integerConstantMap complement integerConstant)
+  Unary _ Negate operand -> negateConstant <$> evaluateConstant operand
   Unary _ Not        operand -> boolToConstant . not . constantToBool <$> evaluateConstant operand
   Unary annotation (UnaryAssignmentOperator _) _ -> Left (semanticError annotation NotConstantExpression)
 
@@ -50,23 +58,7 @@ evaluateConstant expression = case expression of
   Binary annotation operator left right -> do
     leftValue <- evaluateConstant left
     rightValue <- evaluateConstant right
-    maybeArithmetic annotation $ case operator of
-      Add            -> constantZip' (+) leftValue rightValue
-      Subtract       -> constantZip' (-) leftValue rightValue
-      Multiply       -> constantZip' (*) leftValue rightValue
-      BitAnd         -> constantZip' (.&.) leftValue rightValue
-      BitOr          -> constantZip' (.|.) leftValue rightValue
-      BitXOR         -> constantZip' xor leftValue rightValue
-      Divide         -> constantZip safeQuot leftValue rightValue
-      Remainder      -> constantZip safeRem leftValue rightValue
-      BitShiftLeft   -> Just $ constantMap (`shiftL` (constantVal rightValue :: Int)) leftValue
-      BitShiftRight  -> Just $ constantMap (`shiftR` (constantVal rightValue :: Int)) leftValue
-      EqualsTo       -> Just . boolToConstant $ constantInteger leftValue == constantVal rightValue
-      NotEqualsTo    -> Just . boolToConstant $ constantInteger leftValue /= constantVal rightValue
-      Less           -> Just . boolToConstant $ constantInteger leftValue < constantVal rightValue
-      LessOrEqual    -> Just . boolToConstant $ constantInteger leftValue <= constantVal rightValue
-      Greater        -> Just . boolToConstant $ constantInteger leftValue > constantVal rightValue
-      GreaterOrEqual -> Just . boolToConstant $ constantInteger leftValue >= constantVal rightValue
+    evaluateBinary annotation operator leftValue rightValue
 
   Conditional _ condition consequent alternative -> do
     condition' <- constantToBool <$> evaluateConstant condition
@@ -88,7 +80,8 @@ intToBool 0 = False
 intToBool _ = True
 
 constantToBool :: Constant -> Bool
-constantToBool = intToBool . (constantVal :: Constant -> Integer)
+constantToBool (IntegerConstant value)  = intToBool (constantInteger value)
+constantToBool (FloatingConstant value) = floatingConstantVal value /= 0
 
 boolToConstant :: Bool -> Constant
 boolToConstant = IntegerConstant . CInt . boolToInt
@@ -101,8 +94,85 @@ safeRem :: Integral a => a -> a -> Maybe a
 safeRem _        0       = Nothing
 safeRem dividend divisor = Just $ dividend `rem` divisor
 
-cast :: Num a => (a -> CIntegerConstant) -> Constant -> Constant
-cast c = IntegerConstant . c . fromIntegral . constantInteger
+integerOrError :: HasSourceSpan annotation => annotation -> Constant -> Either SemanticError CIntegerConstant
+integerOrError _ (IntegerConstant value) = Right value
+integerOrError annotation (FloatingConstant _) = Left (semanticError annotation InvalidConstantOperation)
+
+negateConstant :: Constant -> Constant
+negateConstant (IntegerConstant value) = IntegerConstant (integerConstantMap negate value)
+negateConstant (FloatingConstant (CDouble value)) = FloatingConstant (CDouble (-value))
+
+castInteger :: Integral a => (a -> CIntegerConstant) -> Constant -> Constant
+castInteger constructor = IntegerConstant . constructor . fromInteger . constantAsInteger
+
+castDouble :: Constant -> Constant
+castDouble (IntegerConstant value) = FloatingConstant (CDouble (fromIntegral (constantInteger value)))
+castDouble (FloatingConstant value) = FloatingConstant value
+
+constantAsInteger :: Constant -> Integer
+constantAsInteger (IntegerConstant value) = constantInteger value
+constantAsInteger (FloatingConstant value) = truncate (floatingConstantVal value)
+
+evaluateBinary :: HasSourceSpan annotation => annotation -> BinaryOperator -> Constant -> Constant -> Either SemanticError Constant
+evaluateBinary annotation operator left right = case operator of
+  Add            -> arithmetic (+)
+  Subtract       -> arithmetic (-)
+  Multiply       -> arithmetic (*)
+  Divide         -> divide
+  Remainder      -> integerBinary' safeRem
+  BitAnd         -> integerBinary (.&.)
+  BitOr          -> integerBinary (.|.)
+  BitXOR         -> integerBinary xor
+  BitShiftLeft   -> shift shiftL
+  BitShiftRight  -> shift shiftR
+  EqualsTo       -> comparison (==)
+  NotEqualsTo    -> comparison (/=)
+  Less           -> comparison (<)
+  LessOrEqual    -> comparison (<=)
+  Greater        -> comparison (>)
+  GreaterOrEqual -> comparison (>=)
+  And            -> error "short-circuit operators are evaluated above"
+  Or             -> error "short-circuit operators are evaluated above"
+  where
+    invalid = Left (semanticError annotation InvalidConstantOperation)
+
+    arithmetic :: (forall a. Num a => a -> a -> a) -> Either SemanticError Constant
+    arithmetic op = case (left, right) of
+      (IntegerConstant leftValue, IntegerConstant rightValue) ->
+        IntegerConstant <$> maybeArithmetic annotation (integerConstantZip (\x y -> Just (x `op` y)) leftValue rightValue)
+      (FloatingConstant (CDouble leftValue), FloatingConstant (CDouble rightValue)) ->
+        Right $ FloatingConstant (CDouble (leftValue `op` rightValue))
+      _ -> invalid
+
+    comparison :: (forall a. Ord a => a -> a -> Bool) -> Either SemanticError Constant
+    comparison op = case (left, right) of
+      (IntegerConstant leftValue, IntegerConstant rightValue) ->
+        Right . boolToConstant $ constantInteger leftValue `op` constantInteger rightValue
+      (FloatingConstant (CDouble leftValue), FloatingConstant (CDouble rightValue)) ->
+        Right . boolToConstant $ leftValue `op` rightValue
+      _ -> invalid
+
+    divide = case (left, right) of
+      (IntegerConstant leftValue, IntegerConstant rightValue) ->
+        IntegerConstant <$> maybeArithmetic annotation (integerConstantZip safeQuot leftValue rightValue)
+      (FloatingConstant (CDouble leftValue), FloatingConstant (CDouble rightValue)) ->
+        Right $ FloatingConstant (CDouble (leftValue / rightValue))
+      _ -> invalid
+
+    integerBinary :: (forall a. (Integral a, Bits a) => a -> a -> a) -> Either SemanticError Constant
+    integerBinary operation = integerBinary' ((Just .) . operation)
+
+    integerBinary' :: (forall a. (Integral a, Bits a) => a -> a -> Maybe a) -> Either SemanticError Constant
+    integerBinary' operation = case (left, right) of
+      (IntegerConstant leftValue, IntegerConstant rightValue) ->
+        IntegerConstant <$> maybeArithmetic annotation (integerConstantZip operation leftValue rightValue)
+      _ -> invalid
+
+    shift :: (forall a. (Integral a, Bits a) => a -> Int -> a) -> Either SemanticError Constant
+    shift operation = case (left, right) of
+      (IntegerConstant leftValue, IntegerConstant rightValue) ->
+        Right $ IntegerConstant (integerConstantMap (`operation` (integerConstantVal rightValue :: Int)) leftValue)
+      _ -> invalid
 
 maybeArithmetic :: HasSourceSpan annotation => annotation -> Maybe a -> Either SemanticError a
 maybeArithmetic annotation Nothing = Left (semanticError annotation InvalidConstantOperation)

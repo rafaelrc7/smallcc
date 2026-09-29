@@ -166,7 +166,8 @@ generate symbols (Tacky.Program topLevels) = Program (map generateTopLevel topLe
       memory -> [Mov (valueWidth value) memory (Reg AX), Push (Reg AX)]
 
     operand :: Tacky.Value -> Operand
-    operand (Tacky.Constant constant) = Imm (CC.constantInteger constant)
+    operand (Tacky.Constant (CC.IntegerConstant constant)) = Imm (CC.constantInteger constant)
+    operand (Tacky.Constant (CC.FloatingConstant _)) = error "floating-point assembly generation is not implemented"
     operand (Tacky.Variable name)     = Pseudo name
 
     valueWidth :: Tacky.Value -> Width

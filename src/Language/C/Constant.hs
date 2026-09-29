@@ -2,19 +2,32 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes        #-}
 
-module Language.C.Constant (Constant (..), CIntegerConstant(..), constantType, constantVal, constantInteger, constantMap, constantZip, constantZip') where
+module Language.C.Constant (
+  Constant (..),
+  CIntegerConstant(..),
+  CFloatingConstant(..),
+  constantType,
+  integerConstantVal,
+  floatingConstantVal,
+  constantInteger,
+  integerConstantMap,
+  integerConstantZip,
+  integerConstantZip'
+) where
 
 import           Control.Applicative (Alternative (empty))
 import           Data.Bits           (Bits)
 import           Data.Int            (Int32, Int64)
 import qualified Data.Text           as T
 import           Data.Word           (Word32, Word64)
-import           Language.C.Type     (CType (IntegerType), IntegerRank (..),
-                                      Signedness (..))
+import           Language.C.Type     (CType (FloatingType, IntegerType),
+                                      FloatingRank (DoubleRank),
+                                      IntegerRank (..), Signedness (..))
 import           Pretty              (PrettyPrinter (..))
 
-newtype Constant
+data Constant
   = IntegerConstant CIntegerConstant
+  | FloatingConstant CFloatingConstant
   deriving (Show, Eq, Ord)
 
 data CIntegerConstant
@@ -24,45 +37,51 @@ data CIntegerConstant
   | CULong Word64
   deriving (Show, Eq, Ord)
 
+newtype CFloatingConstant
+  = CDouble Double
+  deriving (Show, Eq, Ord)
+
 constantType :: Constant -> CType
-constantType (IntegerConstant (CInt _))   = IntegerType IntRank  Signed
-constantType (IntegerConstant (CUInt _))  = IntegerType IntRank  Unsigned
-constantType (IntegerConstant (CLong _))  = IntegerType LongRank Signed
-constantType (IntegerConstant (CULong _)) = IntegerType LongRank Unsigned
+constantType (IntegerConstant (CInt _))     = IntegerType IntRank  Signed
+constantType (IntegerConstant (CUInt _))    = IntegerType IntRank  Unsigned
+constantType (IntegerConstant (CLong _))    = IntegerType LongRank Signed
+constantType (IntegerConstant (CULong _))   = IntegerType LongRank Unsigned
+constantType (FloatingConstant (CDouble _)) = FloatingType DoubleRank
 
-constantVal :: Num a => Constant -> a
-constantVal (IntegerConstant (CInt v))   = fromIntegral v
-constantVal (IntegerConstant (CUInt v))  = fromIntegral v
-constantVal (IntegerConstant (CLong v))  = fromIntegral v
-constantVal (IntegerConstant (CULong v)) = fromIntegral v
+integerConstantVal :: Integral a => CIntegerConstant -> a
+integerConstantVal (CInt v)   = fromIntegral v
+integerConstantVal (CUInt v)  = fromIntegral v
+integerConstantVal (CLong v)  = fromIntegral v
+integerConstantVal (CULong v) = fromIntegral v
 
-constantInteger :: Constant -> Integer
-constantInteger = constantVal
+floatingConstantVal :: CFloatingConstant -> Double
+floatingConstantVal (CDouble value) = value
 
-constantMap :: (forall a. (Integral a, Bits a) => a -> a) -> Constant -> Constant
-constantMap f (IntegerConstant (CInt v))   = IntegerConstant (CInt   (f v))
-constantMap f (IntegerConstant (CUInt v))  = IntegerConstant (CUInt  (f v))
-constantMap f (IntegerConstant (CLong v))  = IntegerConstant (CLong  (f v))
-constantMap f (IntegerConstant (CULong v)) = IntegerConstant (CULong (f v))
+constantInteger :: CIntegerConstant -> Integer
+constantInteger = integerConstantVal
 
-constantZip :: (Applicative f, Alternative f) => (forall a. (Integral a, Bits a) => a -> a -> f a) -> Constant -> Constant -> f Constant
-constantZip f (IntegerConstant (CInt v1)) (IntegerConstant (CInt v2)) =
-  IntegerConstant . CInt <$> f v1 v2
-constantZip f (IntegerConstant (CUInt v1)) (IntegerConstant (CUInt v2)) =
-  IntegerConstant . CUInt <$> f v1 v2
-constantZip f (IntegerConstant (CLong v1)) (IntegerConstant (CLong v2)) =
-  IntegerConstant . CLong <$> f v1 v2
-constantZip f (IntegerConstant (CULong v1)) (IntegerConstant (CULong v2)) =
-  IntegerConstant . CULong <$> f v1 v2
-constantZip _ _ _ = empty
+integerConstantMap :: (forall a. (Integral a, Bits a) => a -> a) -> CIntegerConstant -> CIntegerConstant
+integerConstantMap f (CInt v)   = CInt   (f v)
+integerConstantMap f (CUInt v)  = CUInt  (f v)
+integerConstantMap f (CLong v)  = CLong  (f v)
+integerConstantMap f (CULong v) = CULong (f v)
 
-constantZip' :: (Applicative f, Alternative f) => (forall a. (Integral a, Bits a) => a -> a -> a) -> Constant -> Constant -> f Constant
-constantZip' f = constantZip ((pure .) . f)
+integerConstantZip :: (Applicative f, Alternative f) =>
+  (forall a. (Integral a, Bits a) => a -> a -> f a) -> CIntegerConstant -> CIntegerConstant -> f CIntegerConstant
+integerConstantZip f (CInt v1)   (CInt v2)   = CInt <$> f v1 v2
+integerConstantZip f (CUInt v1)  (CUInt v2)  = CUInt <$> f v1 v2
+integerConstantZip f (CLong v1)  (CLong v2)  = CLong <$> f v1 v2
+integerConstantZip f (CULong v1) (CULong v2) = CULong <$> f v1 v2
+integerConstantZip _ _ _                     = empty
+
+integerConstantZip' :: (Applicative f, Alternative f) =>
+  (forall a. (Num a, Bits a) => a -> a -> a) -> CIntegerConstant -> CIntegerConstant -> f CIntegerConstant
+integerConstantZip' f = integerConstantZip ((pure .) . f)
 
 instance PrettyPrinter Constant where
   pretty :: Constant -> T.Text
-  pretty (IntegerConstant (CInt   value)) = pretty value
-  pretty (IntegerConstant (CUInt  value)) = pretty value <> "u"
-  pretty (IntegerConstant (CLong  value)) = pretty value <> "l"
-  pretty (IntegerConstant (CULong value)) = pretty value <> "ul"
-
+  pretty (IntegerConstant (CInt   value))   = pretty value
+  pretty (IntegerConstant (CUInt  value))   = pretty value <> "u"
+  pretty (IntegerConstant (CLong  value))   = pretty value <> "l"
+  pretty (IntegerConstant (CULong value))   = pretty value <> "ul"
+  pretty (FloatingConstant (CDouble value)) = pretty value

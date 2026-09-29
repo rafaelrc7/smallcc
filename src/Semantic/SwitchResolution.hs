@@ -144,12 +144,12 @@ switchExpressionAnnotation (Conditional annotation _ _ _) = annotation
 switchExpressionAnnotation (FunctionCall annotation _ _) = annotation
 
 normalizeCaseConstant :: CType -> Constant -> Constant
-normalizeCaseConstant (IntegerType IntRank Signed) constant =
+normalizeCaseConstant (IntegerType IntRank Signed) (IntegerConstant constant) =
   IntegerConstant (CInt (fromInteger (constantInteger constant)))
-normalizeCaseConstant (IntegerType IntRank Unsigned) constant =
+normalizeCaseConstant (IntegerType IntRank Unsigned) (IntegerConstant constant) =
   IntegerConstant (CUInt (fromInteger (constantInteger constant)))
-normalizeCaseConstant (IntegerType LongRank Signed) constant =
+normalizeCaseConstant (IntegerType LongRank Signed) (IntegerConstant constant) =
   IntegerConstant (CLong (fromInteger (constantInteger constant)))
-normalizeCaseConstant (IntegerType LongRank Unsigned) constant =
+normalizeCaseConstant (IntegerType LongRank Unsigned) (IntegerConstant constant) =
   IntegerConstant (CULong (fromInteger (constantInteger constant)))
 normalizeCaseConstant _ constant = constant
