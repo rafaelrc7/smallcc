@@ -4,11 +4,13 @@
 module Language.C.Type
   ( CType (..),
     IntegerRank (..),
+    FloatingRank(..),
     Signedness (..),
     TypeSize (..),
     typeSize,
     typeSignedness,
     isIntegerType,
+    isFloatingType,
     getCommonType,
   )
 where
@@ -18,6 +20,7 @@ import           Pretty    (PrettyPrinter (..))
 
 data CType
   = IntegerType IntegerRank Signedness
+  | FloatingType FloatingRank
   | FunctionType [CType] CType
   deriving (Show, Eq, Ord)
 
@@ -31,6 +34,10 @@ data IntegerRank
   | LongRank
   deriving (Show, Eq, Ord, Enum, Bounded)
 
+data FloatingRank
+  = DoubleRank
+  deriving (Show, Eq, Ord, Enum, Bounded)
+
 newtype TypeSize = TypeSize {typeSizeBytes :: Integer}
   deriving (Show, Eq, Ord)
 
@@ -40,20 +47,28 @@ instance PrettyPrinter CType where
   pretty (IntegerType IntRank Unsigned)  = "unsigned int"
   pretty (IntegerType LongRank Signed)   = "long int"
   pretty (IntegerType LongRank Unsigned) = "unsigned long int"
-  pretty (FunctionType params ret) = pretty ret <> " ()" <> "(" <> T.intercalate ", " (map pretty params) <> ")"
+  pretty (FloatingType DoubleRank)       = "double"
+  pretty (FunctionType params ret) =
+    pretty ret <> " ()" <> "(" <> T.intercalate ", " (map pretty params) <> ")"
 
 typeSize :: CType -> Maybe TypeSize
-typeSize (IntegerType IntRank _)  = Just (TypeSize 4)
-typeSize (IntegerType LongRank _) = Just (TypeSize 8)
-typeSize FunctionType {}          = Nothing
+typeSize (IntegerType IntRank _)   = Just (TypeSize 4)
+typeSize (IntegerType LongRank _)  = Just (TypeSize 8)
+typeSize (FloatingType DoubleRank) = Just (TypeSize 8)
+typeSize FunctionType {}           = Nothing
 
 typeSignedness :: CType -> Maybe Signedness
 typeSignedness (IntegerType _ signedness) = Just signedness
+typeSignedness (FloatingType _)           = Nothing
 typeSignedness FunctionType {}            = Nothing
 
 isIntegerType :: CType -> Bool
 isIntegerType (IntegerType _ _) = True
 isIntegerType _                 = False
+
+isFloatingType :: CType -> Bool
+isFloatingType (FloatingType _) = True
+isFloatingType _                = False
 
 getCommonType :: CType -> CType -> Maybe CType
 getCommonType typ1 typ2
