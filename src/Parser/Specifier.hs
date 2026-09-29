@@ -10,8 +10,8 @@ import           Data.Functor         (($>))
 import           Data.List            (sort)
 import           Language.C.Source    (SourceSpan)
 import           Language.C.Syntax    (StorageClass (..))
-import           Language.C.Type      (CType (..), IntegerRank (..),
-                                       Signedness (..))
+import           Language.C.Type      (CType (..), FloatingRank (DoubleRank),
+                                       IntegerRank (..), Signedness (..))
 import qualified Lexer.Token          as Token
 import           Parser.Core          (Parser, currentSpan, expect)
 import           Parser.Error         (ParserErrorKind (..), parserDiagnostic)
@@ -26,6 +26,7 @@ data TypeSpecifier
   | SignedSpecifier
   | LongSpecifier
   | IntSpecifier
+  | DoubleSpecifier
   deriving (Show, Eq, Ord)
 
 parseTypeSpecifier :: Parser TypeSpecifier
@@ -34,6 +35,7 @@ parseTypeSpecifier =
   <|> (expect (Token.Keyword Token.Long)     $> LongSpecifier)
   <|> (expect (Token.Keyword Token.Signed)   $> SignedSpecifier)
   <|> (expect (Token.Keyword Token.Unsigned) $> UnsignedSpecifier)
+  <|> (expect (Token.Keyword Token.Double)   $> DoubleSpecifier)
 
 parseStorageSpecifier :: Parser StorageClass
 parseStorageSpecifier =
@@ -63,19 +65,29 @@ parseTypeSpecifiers = do
 normalizeType :: SourceSpan -> [TypeSpecifier] -> Parser CType
 normalizeType span' [] = throwError (parserDiagnostic (Just span') MissingTypeSpecifier)
 
+-- Integer types
+---- int
 normalizeType _ [SignedSpecifier] = return $ IntegerType IntRank Signed
-normalizeType _ [UnsignedSpecifier] = return $ IntegerType IntRank Unsigned
-
 normalizeType _ [IntSpecifier] = return $ IntegerType IntRank Signed
 normalizeType _ [SignedSpecifier, IntSpecifier] = return $ IntegerType IntRank Signed
+
+---- unsigned int
+normalizeType _ [UnsignedSpecifier] = return $ IntegerType IntRank Unsigned
 normalizeType _ [UnsignedSpecifier, IntSpecifier] = return $ IntegerType IntRank Unsigned
 
+---- long int
 normalizeType _ [LongSpecifier] = return $ IntegerType LongRank Signed
 normalizeType _ [LongSpecifier, IntSpecifier] = return $ IntegerType LongRank Signed
 normalizeType _ [SignedSpecifier, LongSpecifier] = return $ IntegerType LongRank Signed
 normalizeType _ [SignedSpecifier, LongSpecifier, IntSpecifier] = return $ IntegerType LongRank Signed
+
+---- unsigned long int
 normalizeType _ [UnsignedSpecifier, LongSpecifier] = return $ IntegerType LongRank Unsigned
 normalizeType _ [UnsignedSpecifier, LongSpecifier, IntSpecifier] = return $ IntegerType LongRank Unsigned
+
+-- Floating types
+---- double
+normalizeType _ [DoubleSpecifier] = return $ FloatingType DoubleRank
 
 normalizeType span' _ = throwError (parserDiagnostic (Just span') InvalidTypeSpecifier)
 

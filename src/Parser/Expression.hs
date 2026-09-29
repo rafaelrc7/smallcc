@@ -13,7 +13,8 @@ import           Data.Functor         (($>))
 import           Data.Int             (Int32, Int64)
 import           Data.Maybe           (fromMaybe)
 import           Data.Word            (Word32, Word64)
-import           Language.C.Constant  (CIntegerConstant (..), Constant (..))
+import           Language.C.Constant  (CFloatingConstant (..),
+                                       CIntegerConstant (..), Constant (..))
 import           Language.C.Name      (Identifier)
 import           Language.C.Source    (SourceSpan (..))
 import           Language.C.Syntax    (AssignmentOperator (..),
@@ -101,15 +102,21 @@ parseCastExpression :: Parser (Exp ParserPhase)
 parseCastExpression = peekTokens >>= \case
   opening : next : _
     | tokenType opening == Token.OpenParens
-    , tokenType next `elem`
-        [Token.Keyword Token.Signed, Token.Keyword Token.Unsigned, Token.Keyword Token.Int, Token.Keyword Token.Long] -> do
-          ((typ, operand), span') <- withSpan $ do
-            _ <- expect Token.OpenParens
-            (typ, _) <- parseTypeSpecifiers
-            _ <- expect Token.CloseParens
-            operand <- parseCastExpression
-            pure (typ, operand)
-          pure (Cast (ParsedNode span') typ operand)
+    , tokenType next
+        `elem`
+          [ Token.Keyword Token.Signed
+          , Token.Keyword Token.Unsigned
+          , Token.Keyword Token.Int
+          , Token.Keyword Token.Long
+          , Token.Keyword Token.Double
+          ] -> do
+            ((typ, operand), span') <- withSpan $ do
+              _ <- expect Token.OpenParens
+              (typ, _) <- parseTypeSpecifiers
+              _ <- expect Token.CloseParens
+              operand <- parseCastExpression
+              pure (typ, operand)
+            pure (Cast (ParsedNode span') typ operand)
   _ -> parseUnaryExpression
 
 parsePostfixExpression :: Parser (Exp ParserPhase)
@@ -127,6 +134,7 @@ parsePrimaryExpression :: Parser (Exp ParserPhase)
 parsePrimaryExpression = peekToken >>= \case
   Just (Token (Token.Identifier _) _ _) -> parseNameExpression
   Just (Token (Token.IntegerConstant _ _) _ _) -> parseConstant
+  Just (Token (Token.FloatingPointConstant _) _ _) -> parseConstant
   _ -> expect Token.OpenParens *> parseExpression <* expect Token.CloseParens
   where
     parseNameExpression = do
@@ -149,26 +157,32 @@ parsePrimaryExpression = peekToken >>= \case
       _ -> (:) <$> parseExpression <*> many (expect Token.Comma *> parseExpression)
 
     parseConstant = do
-      (constant, span') <- withSpan parseIntegerConstant
+      (constant, span') <- withSpan $ peekToken >>= \case
+        Just token@(Token (Token.IntegerConstant value suffix) _ _) ->
+          parseIntegerConstant (tokenSpan token) value suffix
+        Just token@(Token (Token.FloatingPointConstant value) _ _) ->
+          parseFloatingConstant (tokenSpan token) value
+        Just token ->
+          throwError (unexpectedToken "<constant>" token)
+
+        Nothing ->
+          throwError (unexpectedEOF "<constant>")
       pure (Constant (ParsedNode span') constant)
+      where
+        parseIntegerConstant :: SourceSpan -> Integer -> Token.IntegerConstantSuffix -> Parser Constant
+        parseIntegerConstant constantSpan value suffix =
+          case classifyIntegerConstant value suffix of
+            Just constant ->
+              consumeToken $> constant
+            Nothing ->
+              throwError $
+                parserDiagnostic
+                  (Just constantSpan)
+                  (IntegerConstantOutOfRange value)
 
-parseIntegerConstant :: Parser Constant
-parseIntegerConstant = peekToken >>= \case
-  Just token@(Token (Token.IntegerConstant value suffix) _ _) ->
-    case classifyIntegerConstant value suffix of
-      Just constant ->
-        consumeToken $> constant
-      Nothing ->
-        throwError $
-          parserDiagnostic
-            (Just (tokenSpan token))
-            (IntegerConstantOutOfRange value)
-
-  Just token ->
-    throwError (unexpectedToken "<constant>" token)
-
-  Nothing ->
-    throwError (unexpectedEOF "<constant>")
+        parseFloatingConstant :: SourceSpan -> Double -> Parser Constant
+        parseFloatingConstant _ value =
+          consumeToken $> FloatingConstant (CDouble value)
 
 classifyIntegerConstant :: Integer -> Token.IntegerConstantSuffix -> Maybe Constant
 classifyIntegerConstant value (Token.IntegerConstantSuffix signedness rank) =

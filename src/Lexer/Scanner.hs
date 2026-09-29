@@ -16,6 +16,7 @@ import           Data.Text            (Text)
 import qualified Data.Text            as T
 import qualified Data.Text.Lazy       as L
 import qualified Data.Text.Read       as T
+import           Text.Read            (readMaybe)
 import qualified Language.C.Name
 import           Language.C.Source    (SourcePosition (..))
 import qualified Language.C.Type      as C
@@ -288,11 +289,9 @@ scanConstant =
     emitFloatingConstant =
       get >>= \(LexerState (RemainingBuffer _ _) (CurrentLexeme l _)) -> do
         let fractional = normaliseFloatingLexeme l
-        case T.double fractional of
-          Right (value, r)
-            | T.null r -> ret $ FloatingPointConstant value
-          Right _      -> err MalformedToken
-          Left e       -> err $ MalformedConstant e
+        case readMaybe (T.unpack fractional) of
+          Just value -> ret $ FloatingPointConstant value
+          Nothing    -> err $ MalformedConstant "invalid floating-point literal"
       where
         normaliseFloatingLexeme :: Text -> Text
         normaliseFloatingLexeme = addFractionalZero . addLeadingZero
