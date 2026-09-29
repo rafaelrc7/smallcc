@@ -107,13 +107,16 @@ main = do
   TIO.writeFile assemblyFile $ emitAssembly assemblyAst
   when (targetStage == S.CompilerMode S.CodeEmitterMode) exitSuccess
 
+  -- Assembler
   let objectFile = replaceExtension sourceFile ".o"
   runGCC ["-c", assemblyFile, "-o", objectFile]
   cleanup assemblyFile
   when (targetStage == S.AssemblerMode) exitSuccess
 
+  -- Linking
+  let libFlags = map ("-l" <>) $ S.libs settings
   let executableFile = dropExtension sourceFile
-  runGCC [objectFile, "-o", executableFile]
+  runGCC $ [objectFile, "-o", executableFile] ++ libFlags
   cleanup objectFile
 
 findCompiler :: Settings -> IO FilePath

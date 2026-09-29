@@ -6,11 +6,11 @@ module Settings
   )
 where
 
-import           Options.Applicative (Alternative ((<|>)), Parser, ParserInfo,
-                                      argument, execParser, flag', fullDesc,
-                                      header, help, helper, info, long, metavar,
-                                      optional, progDesc, short, str, strOption,
-                                      switch, (<**>))
+import           Options.Applicative (Alternative (many, (<|>)), Parser,
+                                      ParserInfo, argument, execParser, flag',
+                                      fullDesc, header, help, helper, info,
+                                      long, metavar, optional, progDesc, short,
+                                      str, strOption, switch, (<**>))
 
 data CompilerMode
   = LexerMode
@@ -32,6 +32,7 @@ data Settings = Settings
   { mode                  :: Mode,
     keepIntermediateFiles :: Bool,
     ccPath                :: Maybe FilePath,
+    libs                  :: [String],
     inputFile             :: FilePath
   }
   deriving (Show, Eq)
@@ -54,6 +55,7 @@ settingsParser =
     <$> modeParser
     <*> keepIntermediateFilesParser
     <*> ccPathParser
+    <*> libParser
     <*> inputFileParser
 
 modeParser :: Parser Mode
@@ -79,6 +81,14 @@ ccPathParser =
         <> metavar "COMPILER"
         <> help "C compiler driver to use. GCC is the recommended option, clang is also supported."
     )
+
+libParser :: Parser [String]
+libParser =
+  many $ strOption
+    ( short 'l'
+        <> metavar "library"
+        <> help "Link with library")
+
 
 inputFileParser :: Parser FilePath
 inputFileParser = argument str (metavar "FILE")
