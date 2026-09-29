@@ -1,7 +1,7 @@
 module Assembly.Allocate (AllocatedTopLevel (..), allocate) where
 
 import           Assembly.IR                (Alignment (Alignment),
-                                             Instruction (Binary, Cmp, Idiv, Mov, Movsx, Push, SetCC, Unary),
+                                             Instruction (Binary, Cmp, Div, Idiv, Mov, MovZeroExtend, Movsx, Push, SetCC, Unary),
                                              Operand (Data, Pseudo, Stack),
                                              Program (..),
                                              StackOffset (StackOffset, getStackOffset),
@@ -34,10 +34,12 @@ allocate symbols (Program topLevels) = map allocateTopLevel topLevels
     allocateInstruction instruction = case instruction of
       Mov width source destination -> Mov width <$> allocateOperand source <*> allocateOperand destination
       Movsx source destination -> Movsx <$> allocateOperand source <*> allocateOperand destination
+      MovZeroExtend src dst -> MovZeroExtend <$> allocateOperand src <*> allocateOperand dst
       Unary width operator operand -> Unary width operator <$> allocateOperand operand
       Binary width operator left right -> Binary width operator <$> allocateOperand left <*> allocateOperand right
       Cmp width left right -> Cmp width <$> allocateOperand left <*> allocateOperand right
       Idiv width operand -> Idiv width <$> allocateOperand operand
+      Div width operand -> Div width <$> allocateOperand operand
       SetCC condition operand -> SetCC condition <$> allocateOperand operand
       Push operand -> Push <$> allocateOperand operand
       other -> pure other
@@ -49,7 +51,7 @@ allocate symbols (Program topLevels) = map allocateTopLevel topLevels
           error "Allocation invariant violated: missing symbol"
         Just (SFunEntry _) ->
           error "Cannot allocate a function as an object"
-        Just (SObjEntry (ObjEntry width isStatic)) ->
+        Just (SObjEntry (ObjEntry width _ isStatic)) ->
           if not isStatic
             then stack name width
             else

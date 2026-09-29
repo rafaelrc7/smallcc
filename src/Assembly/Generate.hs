@@ -2,8 +2,8 @@ module Assembly.Generate (generate) where
 
 import           Assembly.IR         (Alignment (Alignment),
                                       BinaryOperator (..),
-                                      Conditional (E, G, GE, L, LE, NE),
-                                      Instruction (Binary, Call, Cdq, Cmp, Idiv, Jmp, JmpCC, Label, Mov, Movsx, Push, Ret, SetCC, Unary),
+                                      Conditional (A, AE, B, BE, E, G, GE, L, LE, NE),
+                                      Instruction (Binary, Call, Cdq, Cmp, Div, Idiv, Jmp, JmpCC, Label, Mov, MovZeroExtend, Movsx, Push, Ret, SetCC, Unary),
                                       Operand (Imm, Pseudo, Reg, Stack),
                                       Program (..),
                                       Register (AX, CX, DI, DX, R8, R9, SI, SP),
@@ -17,7 +17,8 @@ import           Assembly.Symbol     (ObjEntry (ObjEntry),
 import           Data.Map            ((!?))
 import qualified Language.C.Constant as CC
 import           Language.C.Type     (CType (IntegerType),
-                                      IntegerRank (IntRank, LongRank))
+                                      IntegerRank (IntRank, LongRank),
+                                      Signedness (Signed, Unsigned))
 import qualified Tacky.IR            as Tacky
 import qualified Tacky.Symbol        as Tacky
 
@@ -82,6 +83,8 @@ generate symbols (Tacky.Program topLevels) = Program (map generateTopLevel topLe
       Tacky.Truncate src dst ->
         let width = valueWidth dst in
         [Mov width (operand src) (operand dst)]
+      Tacky.ZeroExtend src dst ->
+        [MovZeroExtend (operand src) (operand dst)]
 
 
     unary operator source destination =
@@ -90,26 +93,59 @@ generate symbols (Tacky.Program topLevels) = Program (map generateTopLevel topLe
     generateBinary operator left right destination = case operator of
       Tacky.EqualsTo -> comparison E
       Tacky.NotEqualsTo -> comparison NE
-      Tacky.Less -> comparison L
-      Tacky.LessOrEqual -> comparison LE
-      Tacky.Greater -> comparison G
-      Tacky.GreaterOrEqual -> comparison GE
+      Tacky.Less -> comparison' (L, B)
+      Tacky.LessOrEqual -> comparison' (LE, BE)
+      Tacky.Greater -> comparison' (G, A)
+      Tacky.GreaterOrEqual -> comparison' (GE, AE)
       Tacky.Divide -> division AX
+      Tacky.BitShiftLeft -> shift (ShiftLeft, LogicalShiftLeft)
+      Tacky.BitShiftRight -> shift (ShiftRight, LogicalShiftRight)
       Tacky.Remainder -> division DX
       _ ->
         [ Mov dstWidth (operand left) (operand destination),
           Binary dstWidth (binaryOperator operator) (operand right) (operand destination)]
       where
         dstWidth = valueWidth destination
+
+        comparison :: Conditional -> [Instruction]
         comparison condition =
           [ Cmp (valueWidth left) (operand right) (operand left),
             Mov dstWidth (Imm 0) (operand destination),
             SetCC condition (operand destination)]
+
+        comparison' :: (Conditional, Conditional) -> [Instruction]
+        comparison' (signedCond, unsignedCond) =
+          case valueSignedness left of
+            Signed   -> comparison signedCond
+            Unsigned -> comparison unsignedCond
+
+        division :: Register -> [Instruction]
         division resultRegister =
-          [ Mov dstWidth (operand left) (Reg AX),
-            Cdq dstWidth,
-            Idiv dstWidth (operand right),
-            Mov dstWidth (Reg resultRegister) (operand destination)]
+          [ Mov dstWidth (operand left) (Reg AX) ]
+            <> extensionInstruction
+            <> divInstruction
+            <> [Mov dstWidth (Reg resultRegister) (operand destination)]
+          where
+            extensionInstruction =
+              case valueSignedness left of
+                Signed   -> [ Cdq dstWidth ]
+                Unsigned -> [ Mov dstWidth (Imm 0) (Reg DX) ]
+            divInstruction =
+              case valueSignedness left of
+                Signed   -> [ Idiv dstWidth (operand right) ]
+                Unsigned -> [ Div dstWidth (operand right) ]
+
+        shift :: (BinaryOperator, BinaryOperator) -> [Instruction]
+        shift (signedOp, unsignedOp) =
+          [ Mov dstWidth (operand left) (operand destination)
+          , Binary dstWidth shiftOp (operand right) (operand destination)
+          ]
+          where
+            shiftOp =
+              case valueSignedness left of
+                Signed   -> signedOp
+                Unsigned -> unsignedOp
+
 
     generateCall name arguments destination =
       paddingInstruction ++ registerMoves ++ stackPushes ++ [Call name] ++ cleanupInstruction ++ [Mov (valueWidth destination) (Reg AX) (operand destination)]
@@ -140,12 +176,33 @@ generate symbols (Tacky.Program topLevels) = Program (map generateTopLevel topLe
     symbolWidth :: Tacky.ValueName -> Width
     symbolWidth name =
       case symbols !? name of
-        Just (SObjEntry (ObjEntry width _)) ->
+        Just (SObjEntry (ObjEntry width _ _)) ->
           width
         Just (SFunEntry _) ->
           error "Assembly generation: width of function"
         Nothing ->
           error "Assembly generation: missing symbol"
+
+
+    valueSignedness :: Tacky.Value -> Signedness
+    valueSignedness (Tacky.Constant constant) =
+      case CC.constantType constant of
+        IntegerType _ signedness -> signedness
+        _ -> error "Assembly generation: constant is not an integer"
+
+    valueSignedness (Tacky.Variable name) =
+      symbolSignedness  name
+
+    symbolSignedness :: Tacky.ValueName -> Signedness
+    symbolSignedness name =
+      case symbols !? name of
+        Just (SObjEntry (ObjEntry _ signedness _)) ->
+          signedness
+        Just (SFunEntry _) ->
+          error "Assembly generation: signedness of function"
+        Nothing ->
+          error "Assembly generation: missing symbol"
+
 
 argumentRegisters :: [Register]
 argumentRegisters = [DI, SI, DX, CX, R8, R9]
@@ -154,9 +211,7 @@ binaryOperator :: Tacky.BinaryOperator -> BinaryOperator
 binaryOperator Tacky.BitOr         = Or
 binaryOperator Tacky.BitXOR        = Xor
 binaryOperator Tacky.BitAnd        = And
-binaryOperator Tacky.BitShiftLeft  = ShiftLeft
-binaryOperator Tacky.BitShiftRight = ShiftRight
 binaryOperator Tacky.Add           = Add
 binaryOperator Tacky.Subtract      = Sub
 binaryOperator Tacky.Multiply      = Mult
-binaryOperator operator = error ("comparison/division operator reached direct binary lowering: " <> show operator)
+binaryOperator operator = error ("comparison/division/shift operator reached direct binary lowering: " <> show operator)

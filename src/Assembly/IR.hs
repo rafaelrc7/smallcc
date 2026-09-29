@@ -8,7 +8,10 @@ import           Language.C.Type     (CType (IntegerType),
                                       IntegerRank (IntRank, LongRank))
 import           Tacky.Symbol        (ValueName)
 
-data Width = Byte | Longword | Quadword
+data Width
+  = Byte
+  | Longword
+  | Quadword
   deriving (Show, Eq, Ord, Enum, Bounded)
 
 newtype Alignment = Alignment {getAlignment :: Int}
@@ -25,10 +28,12 @@ data TopLevel
 data Instruction
   = Mov Width Operand Operand
   | Movsx Operand Operand
+  | MovZeroExtend Operand Operand
   | Unary Width UnaryOperator Operand
   | Binary Width BinaryOperator Operand Operand
   | Cmp Width Operand Operand
   | Idiv Width Operand
+  | Div Width Operand
   | Cdq Width
   | Jmp LabelName
   | JmpCC Conditional LabelName
@@ -39,10 +44,22 @@ data Instruction
   | Ret
   deriving (Show)
 
-data UnaryOperator = Neg | Not
+data UnaryOperator
+  = Neg
+  | Not
   deriving (Show)
 
-data BinaryOperator = Add | Sub | Mult | And | Or | Xor | ShiftLeft | ShiftRight
+data BinaryOperator
+  = Add
+  | Sub
+  | Mult
+  | And
+  | Or
+  | Xor
+  | ShiftLeft
+  | ShiftRight
+  | LogicalShiftLeft
+  | LogicalShiftRight
   deriving (Show, Eq)
 
 data Operand
@@ -56,10 +73,30 @@ data Operand
 newtype StackOffset = StackOffset {getStackOffset :: Int}
   deriving (Show, Eq, Ord, Num)
 
-data Conditional = E | NE | G | GE | L | LE
+data Conditional
+  = E
+  | NE
+  | G
+  | GE
+  | L
+  | LE
+  | A
+  | AE
+  | B
+  | BE
   deriving (Show)
 
-data Register = AX | CX | DX | DI | SI | R8 | R9 | R10 | R11 | SP
+data Register
+  = AX
+  | CX
+  | DX
+  | DI
+  | SI
+  | R8
+  | R9
+  | R10
+  | R11
+  | SP
   deriving (Show, Eq)
 
 isMemoryOperand :: Operand -> Bool
@@ -72,9 +109,12 @@ isImmediateOperand (Imm _) = True
 isImmediateOperand _       = False
 
 ctypeWidth :: CType -> Width
-ctypeWidth (IntegerType IntRank _) = Longword
-ctypeWidth (IntegerType LongRank _) = Quadword
+ctypeWidth (IntegerType rank _) = cIntTypeWidth rank
 ctypeWidth _       = error "function values do not have an assembly width"
+
+cIntTypeWidth :: IntegerRank -> Width
+cIntTypeWidth IntRank  = Longword
+cIntTypeWidth LongRank = Quadword
 
 widthBytes :: Width -> Int
 widthBytes Byte     = 1

@@ -1,8 +1,8 @@
 module Assembly.Fixup (fixup) where
 
 import           Assembly.Allocate (AllocatedTopLevel (..))
-import           Assembly.IR       (BinaryOperator (Mult, ShiftLeft, ShiftRight, Sub),
-                                    Instruction (Binary, Cmp, Idiv, Mov, Movsx, Push),
+import           Assembly.IR       (BinaryOperator (LogicalShiftLeft, LogicalShiftRight, Mult, ShiftLeft, ShiftRight, Sub),
+                                    Instruction (Binary, Cmp, Div, Idiv, Mov, MovZeroExtend, Movsx, Push),
                                     Operand (Imm, Reg), Program (..),
                                     Register (CX, R10, R11, SP),
                                     TopLevel (Function, StaticVariable),
@@ -60,10 +60,31 @@ fixInstruction instruction = case instruction of
           , Mov Quadword (Reg R11) destination
           ]
 
+  -- Use R11 as intermediate when dst is memory
+  MovZeroExtend src dst
+    | isMemoryOperand dst ->
+        rewrite
+          [ Mov Longword src (Reg R11)
+          , Mov Quadword (Reg R11) dst
+          ]
+
+  MovZeroExtend src dst@(Reg _) ->
+    rewrite
+      [ Mov Longword src dst
+      ]
+
+  -- IDiv can't operante on constants
   Idiv width immediate@Imm {} ->
     rewrite
       [ Mov width immediate (Reg R10)
       , Idiv width (Reg R10)
+      ]
+
+  -- Div can't operante on constants
+  Div width immediate@Imm {} ->
+    rewrite
+      [ Mov width immediate (Reg R10)
+      , Div width (Reg R10)
       ]
 
   Push immediate@(Imm value)
@@ -76,7 +97,7 @@ fixInstruction instruction = case instruction of
   -- Shift counts use an immediate byte or CL, not the
   -- width of the value being shifted.
   Binary width operator count destination
-    | operator `elem` [ShiftLeft, ShiftRight] ->
+    | operator `elem` [ShiftLeft, ShiftRight, LogicalShiftLeft, LogicalShiftRight] ->
         case count of
           Imm value ->
             [Binary width operator (Imm (value `mod` 256)) destination]

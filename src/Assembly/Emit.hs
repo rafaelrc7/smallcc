@@ -20,7 +20,7 @@ import           Data.Set                    (Set)
 import qualified Data.Set                    as S
 import           Data.Text                   (Text)
 import qualified Data.Text                   as Text
-import           Language.C.Constant         (CIntegerConstant (CInt, CLong),
+import           Language.C.Constant         (CIntegerConstant (CInt, CLong, CUInt, CULong),
                                               Constant (IntegerConstant))
 import           Language.C.Name             (Identifier, identifierText,
                                               labelText)
@@ -49,10 +49,14 @@ emitTopLevel (StaticVariable name global alignment constant) = do
     alignmentDirective = ".balign " <> number (getAlignment alignment) <> "\n"
     name' = identifierText name <> ": "
     (sectionDirective, initDirective) = case constant of
-      IntegerConstant (CInt 0)  -> (".bss\n", ".zero 4\n")
-      IntegerConstant (CLong 0) -> (".bss\n", ".zero 8\n")
-      IntegerConstant (CInt v)  -> (".data\n", ".long " <> number v <> "\n")
-      IntegerConstant (CLong v) -> (".data\n", ".quad " <> number v <> "\n")
+      IntegerConstant (CInt 0)   -> (".bss\n", ".zero 4\n")
+      IntegerConstant (CUInt 0)  -> (".bss\n", ".zero 4\n")
+      IntegerConstant (CLong 0)  -> (".bss\n", ".zero 8\n")
+      IntegerConstant (CULong 0) -> (".bss\n", ".zero 8\n")
+      IntegerConstant (CInt v)   -> (".data\n", ".long " <> number v <> "\n")
+      IntegerConstant (CUInt v)  -> (".data\n", ".long " <> number v <> "\n")
+      IntegerConstant (CLong v)  -> (".data\n", ".quad " <> number v <> "\n")
+      IntegerConstant (CULong v) -> (".data\n", ".quad " <> number v <> "\n")
 
 emitInstruction :: Instruction -> Emitter ()
 emitInstruction instruction = case instruction of
@@ -63,7 +67,7 @@ emitInstruction instruction = case instruction of
   Unary width operator operand ->
     tell (unaryMnemonic operator <> suffix width <> " ") >> emitOperand width operand
   Binary width operator left right
-    | operator `elem` [ShiftLeft, ShiftRight], Reg register <- left ->
+    | operator `elem` [ShiftLeft, ShiftRight, LogicalShiftLeft, LogicalShiftRight], Reg register <- left ->
         tell (binaryMnemonic operator <> suffix width <> " " <> registerName Byte register <> ", ") >> emitOperand width right
     | otherwise ->
     tell (binaryMnemonic operator <> suffix width <> " ") >> emitOperand width left >> tell ", " >> emitOperand width right
@@ -71,6 +75,8 @@ emitInstruction instruction = case instruction of
     operation "cmp" width [left, right]
   Idiv width operand ->
     tell ("idiv" <> suffix width <> " ") >> emitOperand width operand
+  Div width operand ->
+    tell ("div" <> suffix width <> " ") >> emitOperand width operand
   Cdq Byte ->
     tell "cbw"
   Cdq Longword ->
@@ -95,6 +101,8 @@ emitInstruction instruction = case instruction of
     tell ("call " <> identifierText name <> if S.member name functions then "" else "@PLT")
   Ret ->
     tell "movq %rbp, %rsp\npopq %rbp\nret"
+  MovZeroExtend _ _ ->
+    error "MovZeroExtend was not fixed"
 
 operation :: Text -> Width -> [Operand] -> Emitter ()
 operation mnemonic width [left, right] = tell (mnemonic <> suffix width <> " ") >> emitOperand width left >> tell ", " >> emitOperand width right
@@ -150,14 +158,16 @@ unaryMnemonic :: UnaryOperator -> Text
 unaryMnemonic Neg = "neg"
 unaryMnemonic Not = "not"
 binaryMnemonic :: BinaryOperator -> Text
-binaryMnemonic Add        = "add"
-binaryMnemonic Sub        = "sub"
-binaryMnemonic Mult       = "imul"
-binaryMnemonic And        = "and"
-binaryMnemonic Or         = "or"
-binaryMnemonic Xor        = "xor"
-binaryMnemonic ShiftLeft  = "sal"
-binaryMnemonic ShiftRight = "sar"
+binaryMnemonic Add               = "add"
+binaryMnemonic Sub               = "sub"
+binaryMnemonic Mult              = "imul"
+binaryMnemonic And               = "and"
+binaryMnemonic Or                = "or"
+binaryMnemonic Xor               = "xor"
+binaryMnemonic ShiftLeft         = "sal"
+binaryMnemonic ShiftRight        = "sar"
+binaryMnemonic LogicalShiftLeft  = "shl"
+binaryMnemonic LogicalShiftRight = "shr"
 
 conditionName :: Conditional -> Text
 conditionName E  = "e"
@@ -166,6 +176,10 @@ conditionName G  = "g"
 conditionName GE = "ge"
 conditionName L  = "l"
 conditionName LE = "le"
+conditionName A  = "a"
+conditionName AE = "ae"
+conditionName B  = "b"
+conditionName BE = "be"
 
 number :: Show a => a -> Text
 number = Text.pack . show
