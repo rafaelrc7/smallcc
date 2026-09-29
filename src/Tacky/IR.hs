@@ -33,6 +33,7 @@ data Instruction
   | FunCall Identifier [Value] Value
   | SignExtend Value Value
   | Truncate Value Value
+  | ZeroExtend Value Value
   deriving (Show)
 
 data UnaryOperator = Complement | Negate | Not

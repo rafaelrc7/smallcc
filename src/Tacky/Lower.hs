@@ -18,9 +18,9 @@ import           Language.C.Name            (Identifier, LabelName (..),
                                              TemporaryId (..), UniqueId (..),
                                              identifierText)
 import qualified Language.C.Syntax          as C
-import           Language.C.Type            (CType (IntegerType),
+import           Language.C.Type            (CType (FunctionType, IntegerType),
                                              IntegerRank (IntRank, LongRank),
-                                             Signedness (Signed))
+                                             Signedness (Signed, Unsigned))
 import           Numeric.Natural            (Natural)
 import qualified Semantic.Symbol            as Semantic
 import           SemanticAnalyzer.Phase     (HasResolvedLabel (resolvedLabel),
@@ -235,22 +235,7 @@ lowerForInit initial = case initial of
 lowerExpression :: LowerablePhase p => C.Exp p -> Lower Value
 lowerExpression expression = case expression of
   C.Constant _ value -> pure (Constant value)
-  C.Cast _ typ expr -> do
-    src <- lowerExpression expr
-    srcTyp <- valueType src
-
-    if srcTyp == typ
-      then pure src
-      else do
-        dst <- newTemporary typ
-        case (srcTyp, typ) of
-          (IntegerType IntRank Signed, IntegerType LongRank Signed) ->
-            emit $ SignExtend src dst
-          (IntegerType LongRank Signed, IntegerType IntRank Signed)  ->
-            emit $ Truncate src dst
-          _                             ->
-            error "Unsupported TACKY cast"
-        pure dst
+  C.Cast _ targetType expr -> lowerExpression expr >>= convertValue targetType
   C.Var _ name -> pure (Variable (NamedValue name))
   C.Conditional annotation condition consequent alternative -> do
     conditionValue <- lowerExpression condition
@@ -373,26 +358,38 @@ valueType (Variable name) = do
       error "TACKY invariant violated: value missing from symbol table"
 
 convertValue :: CType -> Value -> Lower Value
-convertValue target value = do
-  source <- valueType value
-  if source == target
-    then pure value
+convertValue targetType src = do
+  srcType <- valueType src
+  if srcType == targetType
+    then pure src
     else do
-      destination <- newTemporary target
-      case (source, target) of
-        (IntegerType IntRank Signed, IntegerType LongRank Signed) ->
-          emit (SignExtend value destination)
-        (IntegerType LongRank Signed, IntegerType IntRank Signed) ->
-          emit (Truncate value destination)
-        _ ->
+      dst <- newTemporary targetType
+      case (srcType, targetType) of
+        (IntegerType srcRank _, IntegerType targetRank _)
+          | srcRank == targetRank ->
+              emit $ Copy src dst
+          | srcRank > targetRank ->
+              emit $ Truncate src dst
+        (IntegerType _ Signed, IntegerType _ _) ->
+          emit $ SignExtend src dst
+        (IntegerType _ Unsigned, IntegerType _ _) ->
+          emit (ZeroExtend src dst)
+
+        (FunctionType _ _, _) ->
           error "Unsupported TACKY conversion"
-      pure destination
+        (_, FunctionType _ _) ->
+          error "Unsupported TACKY conversion"
+      pure dst
 
 integerConstant :: CType -> Integer -> CC.Constant
 integerConstant typ value = case typ of
   IntegerType IntRank Signed ->
     CC.IntegerConstant (CC.CInt (fromInteger value))
+  IntegerType IntRank Unsigned ->
+    CC.IntegerConstant (CC.CUInt (fromInteger value))
   IntegerType LongRank Signed ->
     CC.IntegerConstant (CC.CLong (fromInteger value))
+  IntegerType LongRank Unsigned ->
+    CC.IntegerConstant (CC.CULong (fromInteger value))
   _ ->
     error "Expected a supported signed integer type"
