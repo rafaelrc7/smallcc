@@ -12,6 +12,7 @@ import           Data.Char            (isAlpha, isDigit, isSpace)
 import           Data.Functor         ((<&>))
 import           Data.Int             (Int64)
 import           Data.Maybe           (isJust)
+import           Data.Text            (Text)
 import qualified Data.Text            as T
 import qualified Data.Text.Lazy       as L
 import qualified Data.Text.Read       as T
@@ -64,7 +65,7 @@ nextLine position = position {sourceLine = succ (sourceLine position), sourceCol
 setLine :: SourcePosition -> Int64 -> SourcePosition
 setLine position line = position {sourceLine = line}
 
-setSourceName :: SourcePosition -> T.Text -> SourcePosition
+setSourceName :: SourcePosition -> Text -> SourcePosition
 setSourceName position name = position {sourceName = Just name}
 
 nextToken :: LexerMonad Token
@@ -85,9 +86,10 @@ scanToken =
     Just '?' -> consumeSymbol >> ret QuestionMark
     Just ':' -> consumeSymbol >> ret Colon
     Just ',' -> consumeSymbol >> ret Comma
+    Just '.' -> scanConstant
     Just s
       | isSpace s -> consumeSymbol >> nextToken
-      | isDigit s -> consumeSymbol >> scanIntegerConstant
+      | isDigit s -> consumeSymbol >> scanConstant
       | isAlpha_ s -> consumeSymbol >> scanIdentifier
       | otherwise ->
           scanCompoundToken
@@ -128,7 +130,7 @@ scanToken =
 setLine' :: Int64 -> LexerMonad ()
 setLine' line = modify (\(LexerState (RemainingBuffer buff loc) lexe) -> LexerState (RemainingBuffer buff (setLine loc line)) lexe)
 
-setSourceName' :: T.Text -> LexerMonad ()
+setSourceName' :: Text -> LexerMonad ()
 setSourceName' name = modify (\(LexerState (RemainingBuffer buff position) lexeme) -> LexerState (RemainingBuffer buff (setSourceName position name)) lexeme)
 
 scanLineMarker :: LexerMonad ()
@@ -142,7 +144,7 @@ scanLineMarker = do
 
   modify resetLexeme
   line <-
-    scanIntegerConstant >>= \case
+    scanConstant >>= \case
       Token (IntegerConstant l (IntegerConstantSuffix Nothing Nothing)) _ _ -> return l
       _ -> err MalformedToken
 
@@ -186,45 +188,47 @@ peekSymbol =
       Just (symbol, _) -> return $ Just symbol
       Nothing          -> return Nothing
 
-scanIntegerConstant :: LexerMonad Token
-scanIntegerConstant =
+scanConstant :: LexerMonad Token
+scanConstant =
   peekSymbol >>= \case
-    Nothing -> emitConstant emptySuffix
+    Nothing -> emitIntegerConstant emptyIntegerSuffix
+    Just '.' -> consumeSymbol >> scanFractionalConstant
     Just s
-      | isBoundary s -> emitConstant emptySuffix
-      | isDigit s -> consumeSymbol >> scanIntegerConstant
-      | otherwise -> scanSuffixes >>= emitConstant
+      | isDigit s -> consumeSymbol >> scanConstant
+      | s == 'e' || s == 'E' -> consumeSymbol >> scanExponent
+      | isConstantBoundary s -> emitIntegerConstant emptyIntegerSuffix
+      | otherwise -> scanIntegerSuffixes >>= emitIntegerConstant
   where
-    emptySuffix = IntegerConstantSuffix Nothing Nothing
+    emptyIntegerSuffix = IntegerConstantSuffix Nothing Nothing
 
-    scanSuffixes :: LexerMonad IntegerConstantSuffix
-    scanSuffixes = scanSuffix emptySuffix
+    scanIntegerSuffixes :: LexerMonad IntegerConstantSuffix
+    scanIntegerSuffixes = scanIntegerSuffix emptyIntegerSuffix
 
-    scanSuffix :: IntegerConstantSuffix -> LexerMonad IntegerConstantSuffix
-    scanSuffix suffixes@(IntegerConstantSuffix {integerConstantRank, integerConstantSignedness}) =
+    scanIntegerSuffix :: IntegerConstantSuffix -> LexerMonad IntegerConstantSuffix
+    scanIntegerSuffix suffixes@(IntegerConstantSuffix {integerConstantRank, integerConstantSignedness}) =
       peekSymbol >>= \case
         Nothing -> pure suffixes
         Just s
           | s == 'l' || s == 'L' -> do
               when (isJust integerConstantRank) scanUnknownToken
               void consumeSymbol
-              scanSuffix
+              scanIntegerSuffix
                 suffixes {integerConstantRank = Just C.LongRank}
 
           | s == 'u' || s == 'U' -> do
               when (isJust integerConstantSignedness ) scanUnknownToken
               void consumeSymbol
-              scanSuffix
+              scanIntegerSuffix
                 suffixes {integerConstantSignedness = Just C.Unsigned}
 
-          | isBoundary s ->
+          | isConstantBoundary s ->
               pure suffixes
 
           | otherwise ->
               scanUnknownToken
 
-    emitConstant :: IntegerConstantSuffix -> LexerMonad Token
-    emitConstant suffix =
+    emitIntegerConstant :: IntegerConstantSuffix -> LexerMonad Token
+    emitIntegerConstant suffix =
       get >>= \(LexerState (RemainingBuffer _ _) (CurrentLexeme l _)) -> do
         let digits = T.takeWhile isDigit l
         case T.decimal digits of
@@ -233,11 +237,83 @@ scanIntegerConstant =
           Right _      -> err MalformedToken
           Left e       -> err $ MalformedConstant e
 
+    scanFractionalConstant :: LexerMonad Token
+    scanFractionalConstant =
+      get >>= \(LexerState (RemainingBuffer _ _) (CurrentLexeme l _)) ->
+        scanFractionalConstantTail (T.any isDigit l)
+      where
+        scanFractionalConstantTail :: Bool -> LexerMonad Token
+        scanFractionalConstantTail mantissaHasDigit =
+          peekSymbol >>= \case
+            Nothing
+              | mantissaHasDigit ->
+                  emitFloatingConstant
+              | otherwise ->
+                  scanUnknownToken
+            Just s
+              | isDigit s ->
+                  consumeSymbol >> scanFractionalConstantTail True
+              | s == 'e' || s == 'E'
+              , mantissaHasDigit ->
+                  consumeSymbol >> scanExponent
+              | isConstantBoundary s
+              , mantissaHasDigit ->
+                  emitFloatingConstant
+              | otherwise ->
+                  scanUnknownToken
+
+    scanExponent :: LexerMonad Token
+    scanExponent =
+      peekSymbol >>= \case
+        Nothing -> emitFloatingConstant
+        Just s
+          | s == '+' || s == '-' ->
+              consumeSymbol >> scanExponentTail False
+          | otherwise -> scanExponentTail False
+      where
+        scanExponentTail :: Bool -> LexerMonad Token
+        scanExponentTail exponentHasDigit =
+          peekSymbol >>= \case
+            Nothing
+              | exponentHasDigit -> emitFloatingConstant
+              | otherwise        -> scanUnknownToken
+            Just s
+              | isDigit s -> consumeSymbol >> scanExponentTail True
+              | isConstantBoundary s
+              , exponentHasDigit ->
+                  emitFloatingConstant
+              | otherwise -> scanUnknownToken
+
+    emitFloatingConstant :: LexerMonad Token
+    emitFloatingConstant =
+      get >>= \(LexerState (RemainingBuffer _ _) (CurrentLexeme l _)) -> do
+        let fractional = normaliseFloatingLexeme l
+        case T.double fractional of
+          Right (value, r)
+            | T.null r -> ret $ FloatingPointConstant value
+          Right _      -> err MalformedToken
+          Left e       -> err $ MalformedConstant e
+      where
+        normaliseFloatingLexeme :: Text -> Text
+        normaliseFloatingLexeme = addFractionalZero . addLeadingZero
+          where
+            addLeadingZero lexeme
+              | T.isPrefixOf "." lexeme = "0" <> lexeme
+              | otherwise               = lexeme
+
+            addFractionalZero lexeme =
+              let (mantissa, e) =
+                    T.break (\c -> c == 'e' || c == 'E') lexeme
+              in
+                if T.isSuffixOf "." mantissa
+                  then mantissa <> "0" <> e
+                  else lexeme
+
 
 scanString :: LexerMonad Token
 scanString = expect '"' >> scanString' >>= ret . String
   where
-    scanString' :: LexerMonad T.Text
+    scanString' :: LexerMonad Text
     scanString' =
       peekSymbol
         >>= \case
@@ -324,3 +400,6 @@ isAlphaNum_ c   = isAlpha c || isDigit c
 
 isBoundary :: Char -> Bool
 isBoundary = not . isAlphaNum_
+
+isConstantBoundary :: Char -> Bool
+isConstantBoundary s = not (isAlphaNum_ s || s == '.')

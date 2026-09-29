@@ -40,6 +40,14 @@ instance PrettyPrinter Word32 where
   pretty :: Word32 -> Text
   pretty = pack . show
 
+instance PrettyPrinter Double where
+  pretty :: Double -> Text
+  pretty = pack . show
+
+instance PrettyPrinter Float where
+  pretty :: Float -> Text
+  pretty = pack . show
+
 instance PrettyPrinter Char where
   pretty :: Char -> Text
   pretty = pack . show

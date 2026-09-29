@@ -28,6 +28,7 @@ data TokenType
   = Keyword Keyword
   | Identifier Name.Identifier
   | IntegerConstant Integer IntegerConstantSuffix
+  | FloatingPointConstant Double
   | String Text
   | OpenParens
   | CloseParens
@@ -83,6 +84,7 @@ data Keyword
   | Long
   | Signed
   | Unsigned
+  | Double
   | Void
   | Return
   | If
@@ -111,6 +113,7 @@ scanKeyword "int"      = Just Int
 scanKeyword "long"     = Just Long
 scanKeyword "signed"   = Just Signed
 scanKeyword "unsigned" = Just Unsigned
+scanKeyword "double"   = Just Double
 scanKeyword "void"     = Just Void
 scanKeyword "return"   = Just Return
 scanKeyword "if"       = Just If
@@ -133,6 +136,7 @@ instance PrettyPrinter TokenType where
   pretty (Keyword i)                  = pretty i
   pretty (Identifier i)               = pretty i
   pretty (IntegerConstant val suffix) = pretty val <> pretty suffix
+  pretty (FloatingPointConstant val)  = pretty val
   pretty (String s)                   = "\"" <> s <> "\""
   pretty OpenParens                   = "("
   pretty CloseParens                  = ")"
@@ -196,6 +200,7 @@ instance PrettyPrinter Keyword where
   pretty Long     = "long"
   pretty Signed   = "signed"
   pretty Unsigned = "unsigned"
+  pretty Double   = "double"
   pretty Void     = "void"
   pretty Return   = "return"
   pretty If       = "if"
