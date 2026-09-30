@@ -11,6 +11,7 @@ module Language.C.Type
     typeSignedness,
     isIntegerType,
     isFloatingType,
+    isNumberType,
     getCommonType,
   )
 where
@@ -70,9 +71,18 @@ isFloatingType :: CType -> Bool
 isFloatingType (FloatingType _) = True
 isFloatingType _                = False
 
+isNumberType :: CType -> Bool
+isNumberType typ = isIntegerType typ || isFloatingType typ
+
 getCommonType :: CType -> CType -> Maybe CType
-getCommonType typ1 typ2
-  | typ1 == typ2 = Just typ1
+getCommonType typ1 typ2 | typ1 == typ2 =
+  Just typ1
+getCommonType typ@(FloatingType _) (IntegerType _ _) =
+  Just typ
+getCommonType (IntegerType _ _) typ@(FloatingType _) =
+  Just typ
+getCommonType (FloatingType r1) (FloatingType r2) =
+  Just $ FloatingType (max r1 r2)
 getCommonType (IntegerType r1 s1) (IntegerType r2 s2) =
   Just $ getCommonIntegerType (r1, s1) (r2, s2)
 getCommonType _ _ =

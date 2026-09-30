@@ -9,7 +9,7 @@ module Semantic.TypeChecking
 where
 
 import           Control.Category            ((>>>))
-import           Control.Monad               (when, zipWithM)
+import           Control.Monad               (void, when, zipWithM)
 import           Control.Monad.Except        (Except, MonadError (throwError),
                                               runExcept)
 import           Control.Monad.State.Strict  (StateT, gets, modify', runStateT)
@@ -18,7 +18,8 @@ import           Data.Maybe                  (fromMaybe, isJust)
 import           Language.C.Annotation       (HasType (getType), Typed (..),
                                               TypedAssignment (..),
                                               ValueCategory (..))
-import           Language.C.Constant         (CIntegerConstant (CInt, CLong, CUInt, CULong),
+import           Language.C.Constant         (CFloatingConstant (CDouble),
+                                              CIntegerConstant (CInt, CLong, CUInt, CULong),
                                               Constant (..), constantType)
 import           Language.C.Name             (Identifier)
 import           Language.C.Source           (HasSourceSpan)
@@ -33,9 +34,11 @@ import           Language.C.Syntax           (AssignmentOperator (..),
                                               UnlabeledStatement (..),
                                               VarDeclaration (..))
 import           Language.C.Type             (CType (..),
+                                              FloatingRank (DoubleRank),
                                               IntegerRank (IntRank, LongRank),
                                               Signedness (Signed, Unsigned),
-                                              getCommonType, isIntegerType)
+                                              getCommonType, isIntegerType,
+                                              isNumberType)
 import           Parser.Phase                (ParsedDeclaration (parsedDeclarationType),
                                               ParsedNode)
 import           Semantic.ConstantEvaluation (evaluateConstant)
@@ -250,7 +253,7 @@ checkUnlabeled statement = case statement of
     pure (Expression (Typed annotation (getExpressionType expression') RValue) expression')
   Compound annotation block -> Compound annotation <$> checkBlock block
   If annotation condition consequent alternative -> If annotation <$> checkScalar condition <*> checkStatement consequent <*> traverse checkStatement alternative
-  Switch annotation expression body -> Switch annotation <$> checkScalar expression <*> checkStatement body
+  Switch annotation expression body -> Switch annotation <$> checkInteger expression <*> checkStatement body
   While annotation condition body -> While annotation <$> checkScalar condition <*> checkStatement body
   DoWhile annotation body condition -> DoWhile annotation <$> checkStatement body <*> checkScalar condition
   For annotation initial condition post body -> For annotation <$> checkForInit initial <*> traverse checkScalar condition <*> traverse checkExpression post <*> checkStatement body
@@ -276,7 +279,7 @@ checkLabel :: Label ControlFlowResolved -> TypeChecker (Label TypeChecked)
 checkLabel label = case label of
   Label annotation name    -> pure (Label annotation name)
   Case annotation expression -> do
-    expression' <- checkExpression expression
+    expression' <- checkInteger expression
     constant <- constantOrError expression'
     pure (Case annotation constant)
   Default annotation       -> pure (Default annotation)
@@ -299,30 +302,45 @@ checkExpression expression = case expression of
       FunctionType {} -> throwError (semanticError annotation FunctionUsedAsVariable)
       _ -> pure $ Var annotation' name
 
-  Unary annotation operator operand -> do
-    operand' <- checkExpression operand
-    case operator of
-      UnaryAssignmentOperator _ -> requireLValue annotation operand'
-      _                         -> pure ()
-    let typ = case operator of
-          Not -> IntegerType IntRank Signed
-          _   -> getExpressionType operand'
-    pure (Unary (Typed annotation typ RValue) operator operand')
+  Unary annotation Negate operand -> do
+    operand' <- checkNumber operand
+    let typ = getExpressionType operand'
+    pure $ Unary (Typed annotation typ RValue) Negate operand'
+  Unary annotation Complement operand -> do
+    operand' <- checkInteger operand
+    let typ = getExpressionType operand'
+    pure $ Unary (Typed annotation typ RValue) Complement operand'
+  Unary annotation Not operand ->
+    Unary (Typed annotation (IntegerType IntRank Signed) RValue) Not <$> checkScalar operand
+  Unary annotation (UnaryAssignmentOperator op) operand -> do
+    operand' <- checkLValue operand >>= assertNumber
+    let typ = getExpressionType operand'
+    pure $ Unary (Typed annotation typ RValue) (UnaryAssignmentOperator op) operand'
 
   Binary annotation operator exp1 exp2 -> do
-    exp1' <- checkExpression exp1
-    exp2' <- checkExpression exp2
     if
-      | operator `elem` [And, Or] ->
+      | operator `elem` [Add, Subtract, Multiply, Divide] -> do
+          exp1' <- checkNumber exp1
+          exp2' <- checkNumber exp2
+          commonTypedExp Nothing exp1' exp2'
+      | operator `elem` [Remainder, BitAnd, BitOr, BitXOR] -> do
+          exp1' <- checkInteger exp1
+          exp2' <- checkInteger exp2
+          commonTypedExp Nothing exp1' exp2'
+      | operator `elem` [BitShiftLeft, BitShiftRight] -> do
+          exp1' <- checkInteger exp1
+          exp2' <- checkInteger exp2
+          let typ = getExpressionType  exp1'
+          pure $ Binary (Typed annotation typ RValue)
+            operator exp1' exp2'
+      | operator `elem` [And, Or] -> do
+          exp1' <- checkScalar exp1
+          exp2' <- checkScalar exp2
           pure $ Binary (Typed annotation (IntegerType IntRank Signed) RValue)
             operator exp1' exp2'
-      | operator `elem` [BitShiftLeft, BitShiftRight] -> do
-        let typ = getExpressionType exp1'
-        pure $ Binary (Typed annotation typ RValue)
-          operator exp1' exp2'
-      | operator `elem` [Add, Subtract, Multiply, Divide, Remainder, BitAnd, BitOr, BitXOR] ->
-          commonTypedExp Nothing exp1' exp2'
-      | otherwise ->
+      | otherwise -> do
+          exp1' <- checkNumber exp1
+          exp2' <- checkNumber exp2
           commonTypedExp (Just (IntegerType IntRank Signed)) exp1' exp2'
     where
       commonTypedExp :: Maybe CType -> Exp TypeChecked -> Exp TypeChecked -> TypeChecker (Exp TypeChecked)
@@ -345,27 +363,58 @@ checkExpression expression = case expression of
         pure $ Binary annotation' operator exp1'' exp2''
 
   Assignment annotation left operator right -> do
-    left' <- checkExpression left
-    requireLValue annotation left'
+    left' <- checkLValue left >>= assertNumber
     right' <- checkExpression right
+
     let leftType = getExpressionType left'
-        operationOperator = assignmentBinaryOperator operator
-    operationType <- case operationOperator of
-      Nothing -> pure leftType
-      Just binaryOperator
-        | binaryOperator `elem` [BitShiftLeft, BitShiftRight] ->
-            pure leftType
-        | otherwise -> case getCommonType leftType (getExpressionType right') of
-            Nothing  -> throwError (semanticError annotation IncompatibleTypes)
+
+    (operationType, right'') <- case operator of
+      Assign -> do
+        right'' <- assertNumber right' >>= convertTo leftType
+        pure (leftType, right'')
+
+      AddAssign -> arithmeticAssignment left' right'
+      SubAssign -> arithmeticAssignment left' right'
+      MulAssign -> arithmeticAssignment left' right'
+      DivAssign -> arithmeticAssignment left' right'
+
+      RemAssign    -> integerAssignment left' right'
+      BitAndAssign -> integerAssignment left' right'
+      BitOrAssign  -> integerAssignment left' right'
+      BitXORAssign -> integerAssignment left' right'
+
+      BitShiftLeftAssign  -> shiftAssignment left' right'
+      BitShiftRightAssign -> shiftAssignment left' right'
+
+    pure $
+      Assignment
+        (TypedAssignment (Typed annotation leftType RValue) operationType)
+        left' operator right''
+
+    where
+      commonType :: Exp TypeChecked -> Exp TypeChecked -> TypeChecker CType
+      commonType lhs rhs =
+        case getCommonType (getExpressionType lhs) (getExpressionType rhs) of
             Just typ -> pure typ
-    right'' <- case operationOperator of
-      Nothing -> convertTo leftType right'
-      Just binaryOperator
-        | binaryOperator `elem` [BitShiftLeft, BitShiftRight] -> pure right'
-        | otherwise -> convertTo operationType right'
-    pure $ Assignment
-      (TypedAssignment (Typed annotation leftType RValue) operationType)
-      left' operator right''
+            Nothing  -> throwError $ semanticError annotation IncompatibleTypes
+
+      arithmeticAssignment lhs rhs = do
+        void $ assertNumber rhs
+        operationType <- commonType lhs rhs
+        rhs' <- convertTo operationType rhs
+        pure (operationType, rhs')
+
+      integerAssignment lhs rhs = do
+        void $ assertInteger lhs
+        void $ assertInteger rhs
+        operationType <- commonType lhs rhs
+        rhs' <- convertTo operationType rhs
+        pure (operationType, rhs')
+
+      shiftAssignment lhs rhs = do
+        void $ assertInteger lhs
+        rhs' <- assertInteger rhs
+        pure (getExpressionType lhs, rhs')
 
   Conditional annotation condition consequent alternative -> do
     condition' <- checkScalar condition
@@ -388,35 +437,46 @@ checkExpression expression = case expression of
       _ -> throwError (semanticError annotation VariableUsedAsFunction))
 
 checkScalar :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
-checkScalar expr = do
-  expr' <- checkExpression expr
-  let typ = getExpressionType expr'
-  if isIntegerType typ
-    then pure expr'
-    else throwError $
-      semanticError (switchExpressionAnnotation expr) IncompatibleTypes
+checkScalar expr = checkExpression expr >>= assertScalar
+
+-- Accept pointers in the future
+assertScalar :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
+assertScalar = assertType isNumberType
+
+checkNumber :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
+checkNumber expr = checkExpression expr >>= assertNumber
+
+assertNumber :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
+assertNumber = assertType isNumberType
 
 checkInteger :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
-checkInteger expr = do
-  expr' <- checkExpression expr
-  let typ = getExpressionType expr'
-  if isIntegerType typ
-    then pure expr'
-    else throwError $
-      semanticError (switchExpressionAnnotation expr) IncompatibleTypes
+checkInteger expr = checkExpression expr >>= assertInteger
 
-assignmentBinaryOperator :: AssignmentOperator -> Maybe BinaryOperator
-assignmentBinaryOperator Assign              = Nothing
-assignmentBinaryOperator AddAssign           = Just Add
-assignmentBinaryOperator SubAssign           = Just Subtract
-assignmentBinaryOperator MulAssign           = Just Multiply
-assignmentBinaryOperator DivAssign           = Just Divide
-assignmentBinaryOperator RemAssign           = Just Remainder
-assignmentBinaryOperator BitAndAssign        = Just BitAnd
-assignmentBinaryOperator BitOrAssign         = Just BitOr
-assignmentBinaryOperator BitXORAssign        = Just BitXOR
-assignmentBinaryOperator BitShiftLeftAssign  = Just BitShiftLeft
-assignmentBinaryOperator BitShiftRightAssign = Just BitShiftRight
+assertInteger :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
+assertInteger = assertType isIntegerType
+
+checkLValue :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
+checkLValue expr = checkExpression expr >>= assertLValue
+
+assertLValue :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
+assertLValue expr =
+  if expressionCategory expr == LValue
+    then pure expr
+    else throwError $
+      semanticError (typedExpressionAnnotation expr) InvalidLHS
+
+assertType :: (CType -> Bool) -> Exp TypeChecked -> TypeChecker (Exp TypeChecked)
+assertType predicate expr =
+  if predicate $ getExpressionType expr
+    then pure expr
+    else throwError $
+      semanticError (typedExpressionAnnotation expr) IncompatibleTypes
+
+getExpressionType :: Exp TypeChecked -> CType
+getExpressionType expression = getType (typedExpressionAnnotation expression)
+
+expressionCategory :: Exp TypeChecked -> ValueCategory
+expressionCategory expression = typedValueCategory (typedExpressionAnnotation expression)
 
 checkInitializer :: CType -> Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
 checkInitializer declared expression =
@@ -424,22 +484,13 @@ checkInitializer declared expression =
 
 zeroConstant :: HasSourceSpan annotation => annotation -> CType -> TypeChecker Constant
 zeroConstant annotation typ =
-  IntegerConstant <$> case typ of
-    IntegerType IntRank  Signed   -> pure $ CInt   0
-    IntegerType IntRank  Unsigned -> pure $ CUInt  0
-    IntegerType LongRank Signed   -> pure $ CLong  0
-    IntegerType LongRank Unsigned -> pure $ CULong 0
+  case typ of
+    IntegerType IntRank  Signed   -> pure $ IntegerConstant  $ CInt    0
+    IntegerType IntRank  Unsigned -> pure $ IntegerConstant  $ CUInt   0
+    IntegerType LongRank Signed   -> pure $ IntegerConstant  $ CLong   0
+    IntegerType LongRank Unsigned -> pure $ IntegerConstant  $ CULong  0
+    FloatingType DoubleRank       -> pure $ FloatingConstant $ CDouble 0.0
     _ -> throwError $ semanticError annotation IncompatibleTypes
-
-requireLValue :: HasSourceSpan annotation => annotation -> Exp TypeChecked -> TypeChecker ()
-requireLValue annotation expression =
-  when (expressionCategory expression /= LValue) (throwError (semanticError annotation InvalidLHS))
-
-getExpressionType :: Exp TypeChecked -> CType
-getExpressionType expression = getType (typedExpressionAnnotation expression)
-
-expressionCategory :: Exp TypeChecked -> ValueCategory
-expressionCategory expression = typedValueCategory (typedExpressionAnnotation expression)
 
 withCurrentFunction :: Identifier -> CType -> TypeChecker a -> TypeChecker a
 withCurrentFunction name returnType action = do
@@ -463,16 +514,5 @@ typedExpressionAnnotation expression = case expression of
   Unary annotation _ _         -> annotation
   Binary annotation _ _ _      -> annotation
   Assignment annotation _ _ _  -> typedAssignmentPrevious annotation
-  Conditional annotation _ _ _ -> annotation
-  FunctionCall annotation _ _  -> annotation
-
-switchExpressionAnnotation :: Exp ControlFlowResolved -> ParsedNode
-switchExpressionAnnotation expression = case expression of
-  Constant annotation _        -> annotation
-  Cast annotation _ _          -> annotation
-  Var annotation _             -> annotation
-  Unary annotation _ _         -> annotation
-  Binary annotation _ _ _      -> annotation
-  Assignment annotation _ _ _  -> annotation
   Conditional annotation _ _ _ -> annotation
   FunctionCall annotation _ _  -> annotation
