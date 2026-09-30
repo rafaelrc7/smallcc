@@ -44,12 +44,15 @@ newtype Program = Program [TopLevel]
 data TopLevel
   = Function Identifier Bool [Instruction]
   | StaticVariable Identifier Bool Alignment Constant
+  | StaticConstant Identifier Alignment Constant
   deriving (Show)
 
 data Instruction where
   Mov :: OperandFormat operand -> Operand operand -> Operand operand -> Instruction
   Movsx :: IntegerOperand -> IntegerOperand -> Instruction
   MovZeroExtend :: IntegerOperand -> IntegerOperand -> Instruction
+  Cvttsd2si :: Width -> FloatingOperand -> IntegerOperand -> Instruction
+  Cvtsi2sd :: Width -> IntegerOperand -> FloatingOperand -> Instruction
   Unary :: Width -> UnaryOperator -> IntegerOperand -> Instruction
   Binary :: OperandFormat operand -> BinaryOperator operand -> Operand operand -> Operand operand -> Instruction
   Cmp :: Width -> IntegerOperand -> IntegerOperand -> Instruction
@@ -85,6 +88,7 @@ data BinaryOperator operand where
   Add :: BinaryOperator operand
   Sub :: BinaryOperator operand
   Mult :: BinaryOperator operand
+  DivFloat :: BinaryOperator 'FloatingOperands
   And :: BinaryOperator 'IntegerOperands
   Or :: BinaryOperator 'IntegerOperands
   Xor :: BinaryOperator 'IntegerOperands
