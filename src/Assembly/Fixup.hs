@@ -8,7 +8,7 @@ import           Assembly.IR       (BinaryOperator (LogicalShiftLeft, LogicalShi
                                     Operand (Imm, Reg),
                                     OperandFormat (IntegerFormat), Program (..),
                                     GPRegister (CX, R10, R11, SP),
-                                    TopLevel (Function, StaticVariable),
+                                    TopLevel (Function, StaticConstant, StaticVariable),
                                     Width (Byte, Longword, Quadword),
                                     isMemoryOperand)
 import           Data.Int          (Int32)
@@ -17,6 +17,7 @@ fixup :: [AllocatedTopLevel] -> Program
 fixup = Program . map fixTopLevel
   where
     fixTopLevel (AllocatedTopLevel topLevel@StaticVariable {} _) = topLevel
+    fixTopLevel (AllocatedTopLevel topLevel@StaticConstant {} _) = topLevel
     fixTopLevel (AllocatedTopLevel (Function name global instructions) frameSize) =
       Function name global (allocation ++ concatMap fixInstruction instructions)
       where

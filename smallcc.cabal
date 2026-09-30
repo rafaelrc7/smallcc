@@ -79,8 +79,10 @@ library
   -- Modules included in this library but not exported.
   other-modules:
     Assembly.Allocate
+    Assembly.Error
     Assembly.Emit
     Assembly.Fixup
+    Assembly.Generator
     Assembly.Generate
     Assembly.IR
     Assembly.Symbol

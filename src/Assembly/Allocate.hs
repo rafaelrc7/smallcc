@@ -8,9 +8,11 @@ import           Assembly.IR                (Alignment (Alignment),
                                              StackOffset (StackOffset, getStackOffset),
                                              TopLevel (..), objectTypeAlignment,
                                              objectTypeSize)
-import           Assembly.Symbol            (ObjEntry (..), Symbol (..),
-                                             SymbolTable)
-import           Control.Monad.State.Strict (State, get, put, runState)
+import           Assembly.Error             (AssemblyErrorKind (..), assemblyError)
+import           Assembly.Generator         (AssemblyGenerator, getBackendSymbol)
+import           Assembly.Symbol            (ObjEntry (..), Symbol (..))
+import           Control.Monad.Except       (throwError)
+import           Control.Monad.State.Strict (StateT, get, lift, put, runStateT)
 import           Data.Map                   (Map, (!?))
 import qualified Data.Map                   as M
 import           Tacky.Symbol               (ValueName (..))
@@ -19,18 +21,20 @@ data AllocatedTopLevel = AllocatedTopLevel TopLevel Int
 
 type AllocationState = (Map ValueName StackOffset, StackOffset)
 
-type Allocator = State AllocationState
+type Allocator = StateT AllocationState AssemblyGenerator
 
 
-allocate :: SymbolTable -> Program -> [AllocatedTopLevel]
-allocate symbols (Program topLevels) = map allocateTopLevel topLevels
+allocate :: Program -> AssemblyGenerator [AllocatedTopLevel]
+allocate (Program topLevels) = mapM allocateTopLevel topLevels
   where
-    allocateTopLevel :: TopLevel -> AllocatedTopLevel
+    allocateTopLevel :: TopLevel -> AssemblyGenerator AllocatedTopLevel
     allocateTopLevel topLevel@StaticVariable {} =
-      AllocatedTopLevel topLevel 0
-    allocateTopLevel (Function name global instructions) =
-      let (instructions', (_, finalOffset)) = runState (mapM allocateInstruction instructions) (M.empty, 0)
-       in AllocatedTopLevel (Function name global instructions') (abs (getStackOffset finalOffset))
+      pure (AllocatedTopLevel topLevel 0)
+    allocateTopLevel topLevel@StaticConstant {} =
+      pure (AllocatedTopLevel topLevel 0)
+    allocateTopLevel (Function name global instructions) = do
+      (instructions', (_, finalOffset)) <- runStateT (mapM allocateInstruction instructions) (M.empty, 0)
+      pure (AllocatedTopLevel (Function name global instructions') (abs (getStackOffset finalOffset)))
 
     allocateInstruction :: Instruction -> Allocator Instruction
     allocateInstruction instruction = case instruction of
@@ -51,13 +55,12 @@ allocate symbols (Program topLevels) = map allocateTopLevel topLevels
     allocateOperand operand          = pure operand
 
     allocateMemoryOperand :: MemoryOperand -> Allocator MemoryOperand
-    allocateMemoryOperand (Pseudo name) =
-      case symbols !? name of
-        Nothing ->
-          error "Allocation invariant violated: missing symbol"
-        Just (SFunEntry _) ->
-          error "Cannot allocate a function as an object"
-        Just (SObjEntry (ObjEntry objectType isStatic)) ->
+    allocateMemoryOperand (Pseudo name) = do
+      symbol <- lift (getBackendSymbol name)
+      case symbol of
+        SFunEntry _ ->
+          throwError (assemblyError (FunctionUsedAsObject name))
+        SObjEntry (ObjEntry objectType isStatic) ->
           if not isStatic
             then stack name objectType
             else
@@ -65,7 +68,7 @@ allocate symbols (Program topLevels) = map allocateTopLevel topLevels
                 NamedValue identifier ->
                   pure (Data identifier)
                 TemporaryValue _ ->
-                  error "Allocation invariant violated: static temporary"
+                  throwError (assemblyError (StaticTemporaryValue name))
 
     allocateMemoryOperand operand = pure operand
 

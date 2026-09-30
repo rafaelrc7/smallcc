@@ -96,7 +96,11 @@ main = do
       exitSuccess
 
   -- Code Generator
-  let assemblyAst = translate symbols' tackyAst
+  assemblyAst <- case translate symbols' tackyAst of
+    Left err -> do
+      putError err
+      exitFailure
+    Right assemblyAst -> pure assemblyAst
   when (targetStage == S.CompilerMode S.CodeGeneratorMode) $
     do
       print assemblyAst
