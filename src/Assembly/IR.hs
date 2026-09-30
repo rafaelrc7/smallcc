@@ -1,11 +1,13 @@
+{-# LANGUAGE DataKinds                  #-}
+{-# LANGUAGE GADTs                      #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
+{-# LANGUAGE StandaloneDeriving         #-}
 
 module Assembly.IR where
 
 import           Language.C.Constant (Constant)
 import           Language.C.Name     (Identifier, LabelName)
-import           Language.C.Type     (CType (IntegerType),
-                                      IntegerRank (IntRank, LongRank))
+import           Language.C.Type     (Signedness)
 import           Tacky.Symbol        (ValueName)
 
 data Width
@@ -13,6 +15,25 @@ data Width
   | Longword
   | Quadword
   deriving (Show, Eq, Ord, Enum, Bounded)
+
+data ObjectType
+  = IntegerObject IntegerFormat
+  | FloatingObject FloatingFormat
+  deriving (Show, Eq, Ord)
+
+data IntegerFormat
+  = Int32 Signedness
+  | Int64 Signedness
+  deriving (Show, Eq, Ord)
+
+data FloatingFormat
+  = DoubleFormat
+  deriving (Show, Eq, Ord)
+
+data RegisterClass
+  = GeneralPurpose
+  | XMMRegisters
+  deriving (Show, Eq, Ord)
 
 newtype Alignment = Alignment {getAlignment :: Int}
   deriving (Show, Eq, Ord, Num)
@@ -25,47 +46,71 @@ data TopLevel
   | StaticVariable Identifier Bool Alignment Constant
   deriving (Show)
 
-data Instruction
-  = Mov Width Operand Operand
-  | Movsx Operand Operand
-  | MovZeroExtend Operand Operand
-  | Unary Width UnaryOperator Operand
-  | Binary Width BinaryOperator Operand Operand
-  | Cmp Width Operand Operand
-  | Idiv Width Operand
-  | Div Width Operand
-  | Cdq Width
-  | Jmp LabelName
-  | JmpCC Conditional LabelName
-  | SetCC Conditional Operand
-  | Label LabelName
-  | Push Operand
-  | Call Identifier
-  | Ret
-  deriving (Show)
+data Instruction where
+  Mov :: OperandFormat operand -> Operand operand -> Operand operand -> Instruction
+  Movsx :: IntegerOperand -> IntegerOperand -> Instruction
+  MovZeroExtend :: IntegerOperand -> IntegerOperand -> Instruction
+  Unary :: Width -> UnaryOperator -> IntegerOperand -> Instruction
+  Binary :: OperandFormat operand -> BinaryOperator operand -> Operand operand -> Operand operand -> Instruction
+  Cmp :: Width -> IntegerOperand -> IntegerOperand -> Instruction
+  Idiv :: Width -> IntegerOperand -> Instruction
+  Div :: Width -> IntegerOperand -> Instruction
+  Cdq :: Width -> Instruction
+  Jmp :: LabelName -> Instruction
+  JmpCC :: Conditional -> LabelName -> Instruction
+  SetCC :: Conditional -> IntegerOperand -> Instruction
+  Label :: LabelName -> Instruction
+  Push :: IntegerOperand -> Instruction
+  Call :: Identifier -> Instruction
+  Ret :: Instruction
+
+deriving instance Show Instruction
 
 data UnaryOperator
   = Neg
   | Not
   deriving (Show)
 
-data BinaryOperator
-  = Add
-  | Sub
-  | Mult
-  | And
-  | Or
-  | Xor
-  | ShiftLeft
-  | ShiftRight
-  | LogicalShiftLeft
-  | LogicalShiftRight
-  deriving (Show, Eq)
+data OperandClass
+  = IntegerOperands
+  | FloatingOperands
 
-data Operand
-  = Imm Integer
-  | Reg Register
-  | Pseudo ValueName
+data OperandFormat operand where
+  IntegerFormat :: Width -> OperandFormat 'IntegerOperands
+  FloatingFormat :: FloatingFormat -> OperandFormat 'FloatingOperands
+
+deriving instance Show (OperandFormat operand)
+
+data BinaryOperator operand where
+  Add :: BinaryOperator operand
+  Sub :: BinaryOperator operand
+  Mult :: BinaryOperator operand
+  And :: BinaryOperator 'IntegerOperands
+  Or :: BinaryOperator 'IntegerOperands
+  Xor :: BinaryOperator 'IntegerOperands
+  ShiftLeft :: BinaryOperator 'IntegerOperands
+  ShiftRight :: BinaryOperator 'IntegerOperands
+  LogicalShiftLeft :: BinaryOperator 'IntegerOperands
+  LogicalShiftRight :: BinaryOperator 'IntegerOperands
+
+deriving instance Show (BinaryOperator operand)
+deriving instance Eq (BinaryOperator operand)
+
+data Operand operand where
+  Imm :: Integer -> Operand 'IntegerOperands
+  Reg :: GPRegister -> Operand 'IntegerOperands
+  XMM :: XMMRegister -> Operand 'FloatingOperands
+  Memory :: MemoryOperand -> Operand operand
+
+deriving instance Show (Operand operand)
+deriving instance Eq (Operand operand)
+
+type IntegerOperand = Operand 'IntegerOperands
+type FloatingOperand = Operand 'FloatingOperands
+type IntegerBinaryOperator = BinaryOperator 'IntegerOperands
+
+data MemoryOperand
+  = Pseudo ValueName
   | Stack StackOffset
   | Data Identifier
   deriving (Show, Eq)
@@ -86,7 +131,7 @@ data Conditional
   | BE
   deriving (Show)
 
-data Register
+data GPRegister
   = AX
   | CX
   | DX
@@ -99,25 +144,40 @@ data Register
   | SP
   deriving (Show, Eq)
 
-isMemoryOperand :: Operand -> Bool
-isMemoryOperand Stack {} = True
-isMemoryOperand Data {}  = True
-isMemoryOperand _        = False
+data XMMRegister
+  = XMM0 | XMM1 | XMM2 | XMM3 | XMM4 | XMM5 | XMM6 | XMM7
+  | XMM8 | XMM9 | XMM10 | XMM11 | XMM12 | XMM13 | XMM14 | XMM15
+  deriving (Show, Eq, Ord, Enum, Bounded)
 
-isImmediateOperand :: Operand -> Bool
+isMemoryOperand :: Operand operand -> Bool
+isMemoryOperand (Memory Stack {}) = True
+isMemoryOperand (Memory Data {})  = True
+isMemoryOperand _                 = False
+
+isImmediateOperand :: IntegerOperand -> Bool
 isImmediateOperand (Imm _) = True
 isImmediateOperand _       = False
 
-ctypeWidth :: CType -> Width
-ctypeWidth (IntegerType rank _) = cIntTypeWidth rank
-ctypeWidth _       = error "function values do not have an assembly width"
+integerFormatWidth :: IntegerFormat -> Width
+integerFormatWidth Int32 {} = Longword
+integerFormatWidth Int64 {} = Quadword
 
-cIntTypeWidth :: IntegerRank -> Width
-cIntTypeWidth IntRank  = Longword
-cIntTypeWidth LongRank = Quadword
+integerFormatSignedness :: IntegerFormat -> Signedness
+integerFormatSignedness (Int32 signedness) = signedness
+integerFormatSignedness (Int64 signedness) = signedness
+
+objectTypeSize :: ObjectType -> Int
+objectTypeSize (IntegerObject format) = widthBytes (integerFormatWidth format)
+objectTypeSize (FloatingObject DoubleFormat) = 8
+
+objectTypeAlignment :: ObjectType -> Alignment
+objectTypeAlignment = Alignment . objectTypeSize
+
+objectTypeRegisterClass :: ObjectType -> RegisterClass
+objectTypeRegisterClass IntegerObject {}  = GeneralPurpose
+objectTypeRegisterClass FloatingObject {} = XMMRegisters
 
 widthBytes :: Width -> Int
 widthBytes Byte     = 1
 widthBytes Longword = 4
 widthBytes Quadword = 8
-

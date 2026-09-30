@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleContexts  #-}
+{-# LANGUAGE GADTs             #-}
 {-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -7,8 +8,12 @@ module Assembly.Emit (emit) where
 import           Assembly.IR                 (Alignment (getAlignment),
                                               BinaryOperator (..),
                                               Conditional (..),
-                                              Instruction (..), Operand (..),
-                                              Program (..), Register (..),
+                                              GPRegister (..),
+                                              IntegerBinaryOperator,
+                                              Instruction (..), IntegerOperand,
+                                              MemoryOperand (..), Program (..),
+                                              Operand (Imm, Memory, Reg),
+                                              OperandFormat (FloatingFormat, IntegerFormat),
                                               StackOffset (getStackOffset),
                                               TopLevel (..), UnaryOperator (..),
                                               Width (..))
@@ -21,7 +26,7 @@ import qualified Data.Set                    as S
 import           Data.Text                   (Text)
 import qualified Data.Text                   as Text
 import           Language.C.Constant         (CIntegerConstant (CInt, CLong, CUInt, CULong),
-                                              Constant (IntegerConstant))
+                                              Constant (FloatingConstant, IntegerConstant))
 import           Language.C.Name             (Identifier, identifierText,
                                               labelText)
 
@@ -57,26 +62,32 @@ emitTopLevel (StaticVariable name global alignment constant) = do
       IntegerConstant (CUInt v)  -> (".data\n", ".long " <> number v <> "\n")
       IntegerConstant (CLong v)  -> (".data\n", ".quad " <> number v <> "\n")
       IntegerConstant (CULong v) -> (".data\n", ".quad " <> number v <> "\n")
+      FloatingConstant _ ->
+        error "floating-point assembly emission is not implemented"
 
 emitInstruction :: Instruction -> Emitter ()
 emitInstruction instruction = case instruction of
-  Mov width source destination ->
+  Mov (IntegerFormat width) source destination ->
     operation "mov" width [source, destination]
+  Mov (FloatingFormat _) _ _ ->
+    error "floating-point assembly emission is not implemented"
   Movsx src dst ->
-    tell "movslq " >> emitOperand Longword src >> tell ", " >> emitOperand Quadword dst
+    tell "movslq " >> emitIntegerOperand Longword src >> tell ", " >> emitIntegerOperand Quadword dst
   Unary width operator operand ->
-    tell (unaryMnemonic operator <> suffix width <> " ") >> emitOperand width operand
-  Binary width operator left right
+    tell (unaryMnemonic operator <> suffix width <> " ") >> emitIntegerOperand width operand
+  Binary (IntegerFormat width) operator left right
     | operator `elem` [ShiftLeft, ShiftRight, LogicalShiftLeft, LogicalShiftRight], Reg register <- left ->
-        tell (binaryMnemonic operator <> suffix width <> " " <> registerName Byte register <> ", ") >> emitOperand width right
+        tell (binaryMnemonic operator <> suffix width <> " " <> registerName Byte register <> ", ") >> emitIntegerOperand width right
     | otherwise ->
-    tell (binaryMnemonic operator <> suffix width <> " ") >> emitOperand width left >> tell ", " >> emitOperand width right
+    tell (binaryMnemonic operator <> suffix width <> " ") >> emitIntegerOperand width left >> tell ", " >> emitIntegerOperand width right
+  Binary (FloatingFormat _) _ _ _ ->
+    error "floating-point assembly emission is not implemented"
   Cmp width left right ->
     operation "cmp" width [left, right]
   Idiv width operand ->
-    tell ("idiv" <> suffix width <> " ") >> emitOperand width operand
+    tell ("idiv" <> suffix width <> " ") >> emitIntegerOperand width operand
   Div width operand ->
-    tell ("div" <> suffix width <> " ") >> emitOperand width operand
+    tell ("div" <> suffix width <> " ") >> emitIntegerOperand width operand
   Cdq Byte ->
     tell "cbw"
   Cdq Longword ->
@@ -90,11 +101,11 @@ emitInstruction instruction = case instruction of
   SetCC condition (Reg register) ->
     tell ("set" <> conditionName condition <> " " <> registerName Byte register)
   SetCC condition operand ->
-    tell ("set" <> conditionName condition <> " ") >> emitOperand Byte operand
+    tell ("set" <> conditionName condition <> " ") >> emitIntegerOperand Byte operand
   Label label ->
     tell (".L" <> labelText label <> ":")
   Push operand ->
-    tell ("pushq" <> " ") >> emitOperand Quadword operand
+    tell ("pushq" <> " ") >> emitIntegerOperand Quadword operand
   Call name ->
     do
     functions <- ask
@@ -104,15 +115,19 @@ emitInstruction instruction = case instruction of
   MovZeroExtend _ _ ->
     error "MovZeroExtend was not fixed"
 
-operation :: Text -> Width -> [Operand] -> Emitter ()
-operation mnemonic width [left, right] = tell (mnemonic <> suffix width <> " ") >> emitOperand width left >> tell ", " >> emitOperand width right
+operation :: Text -> Width -> [IntegerOperand] -> Emitter ()
+operation mnemonic width [left, right] = tell (mnemonic <> suffix width <> " ") >> emitIntegerOperand width left >> tell ", " >> emitIntegerOperand width right
 operation _ _ _ = error "Invalid call to operation"
 
-emitOperand :: Width -> Operand -> Emitter ()
-emitOperand width operand = case operand of
+emitIntegerOperand :: Width -> IntegerOperand -> Emitter ()
+emitIntegerOperand width operand = case operand of
   Reg register -> tell (registerName width register)
-  Stack offset -> tell (number (getStackOffset offset) <> "(%rbp)")
   Imm value    -> tell ("$" <> number value)
+  Memory memory -> emitMemoryOperand memory
+
+emitMemoryOperand :: MemoryOperand -> Emitter ()
+emitMemoryOperand memory = case memory of
+  Stack offset -> tell (number (getStackOffset offset) <> "(%rbp)")
   Data name    -> tell (identifierText name <> "(%rip)")
   Pseudo _     -> error "pseudo register reached assembly emission"
 
@@ -121,7 +136,7 @@ suffix Byte     = "b"
 suffix Longword = "l"
 suffix Quadword = "q"
 
-registerName :: Width -> Register -> Text
+registerName :: Width -> GPRegister -> Text
 registerName width register = case (width, register) of
   (Byte, AX)      -> "%al"
   (Byte, CX)      -> "%cl"
@@ -157,7 +172,7 @@ registerName width register = case (width, register) of
 unaryMnemonic :: UnaryOperator -> Text
 unaryMnemonic Neg = "neg"
 unaryMnemonic Not = "not"
-binaryMnemonic :: BinaryOperator -> Text
+binaryMnemonic :: IntegerBinaryOperator -> Text
 binaryMnemonic Add               = "add"
 binaryMnemonic Sub               = "sub"
 binaryMnemonic Mult              = "imul"
