@@ -18,9 +18,8 @@ import           Data.Maybe                  (fromMaybe, isJust)
 import           Language.C.Annotation       (HasType (getType), Typed (..),
                                               TypedAssignment (..),
                                               ValueCategory (..))
-import           Language.C.Constant         (CFloatingConstant (CDouble),
-                                              CIntegerConstant (CInt, CLong, CUInt, CULong),
-                                              Constant (..), constantType)
+import           Language.C.Constant         (Constant (..), constantType,
+                                              zeroConstant)
 import           Language.C.Name             (Identifier)
 import           Language.C.Source           (HasSourceSpan)
 import           Language.C.Syntax           (AssignmentOperator (..),
@@ -33,12 +32,9 @@ import           Language.C.Syntax           (AssignmentOperator (..),
                                               UnaryOperator (..),
                                               UnlabeledStatement (..),
                                               VarDeclaration (..))
-import           Language.C.Type             (CType (..),
-                                              FloatingRank (DoubleRank),
-                                              IntegerRank (IntRank, LongRank),
-                                              Signedness (Signed, Unsigned),
-                                              getCommonType, isIntegerType,
-                                              isNumberType)
+import           Language.C.Type             (CType (..), IntegerRank (..),
+                                              Signedness (..), getCommonType,
+                                              isIntegerType, isNumberType)
 import           Parser.Phase                (ParsedDeclaration (parsedDeclarationType),
                                               ParsedNode)
 import           Semantic.ConstantEvaluation (evaluateConstant)
@@ -196,8 +192,13 @@ checkLocalVariable (VarDeclaration annotation name initialiser storage) = do
 
       initialiser' <- traverse (checkInitializer declared) initialiser
       initialiser'' <- case initialiser' of
-        Nothing   -> zeroConstant annotation declared
-        Just expr -> constantOrError expr
+        Nothing ->
+          maybe
+            (throwError $ semanticError annotation IncompatibleTypes)
+            pure
+            (zeroConstant declared)
+        Just expr ->
+          constantOrError expr
 
       addSymbol name $
         Symbol declared (StaticAttrs (Initial initialiser'') False)
@@ -481,16 +482,6 @@ expressionCategory expression = typedValueCategory (typedExpressionAnnotation ex
 checkInitializer :: CType -> Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
 checkInitializer declared expression =
   checkExpression expression >>= convertTo declared
-
-zeroConstant :: HasSourceSpan annotation => annotation -> CType -> TypeChecker Constant
-zeroConstant annotation typ =
-  case typ of
-    IntegerType IntRank  Signed   -> pure $ IntegerConstant  $ CInt    0
-    IntegerType IntRank  Unsigned -> pure $ IntegerConstant  $ CUInt   0
-    IntegerType LongRank Signed   -> pure $ IntegerConstant  $ CLong   0
-    IntegerType LongRank Unsigned -> pure $ IntegerConstant  $ CULong  0
-    FloatingType DoubleRank       -> pure $ FloatingConstant $ CDouble 0.0
-    _ -> throwError $ semanticError annotation IncompatibleTypes
 
 withCurrentFunction :: Identifier -> CType -> TypeChecker a -> TypeChecker a
 withCurrentFunction name returnType action = do

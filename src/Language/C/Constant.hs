@@ -12,7 +12,11 @@ module Language.C.Constant (
   constantInteger,
   integerConstantMap,
   integerConstantZip,
-  integerConstantZip'
+  integerConstantZip',
+  integerConstant,
+  floatingConstant,
+  oneConstant,
+  zeroConstant,
 ) where
 
 import           Control.Applicative (Alternative (empty))
@@ -20,7 +24,7 @@ import           Data.Bits           (Bits)
 import           Data.Int            (Int32, Int64)
 import qualified Data.Text           as T
 import           Data.Word           (Word32, Word64)
-import           Language.C.Type     (CType (FloatingType, IntegerType),
+import           Language.C.Type     (CType (FloatingType, FunctionType, IntegerType),
                                       FloatingRank (DoubleRank),
                                       IntegerRank (..), Signedness (..))
 import           Pretty              (PrettyPrinter (..))
@@ -77,6 +81,26 @@ integerConstantZip _ _ _                     = empty
 integerConstantZip' :: (Applicative f, Alternative f) =>
   (forall a. (Num a, Bits a) => a -> a -> a) -> CIntegerConstant -> CIntegerConstant -> f CIntegerConstant
 integerConstantZip' f = integerConstantZip ((pure .) . f)
+
+
+integerConstant :: IntegerRank -> Signedness -> Integer -> Constant
+integerConstant IntRank  Signed   = IntegerConstant . CInt   . fromInteger
+integerConstant IntRank  Unsigned = IntegerConstant . CUInt  . fromInteger
+integerConstant LongRank Signed   = IntegerConstant . CLong  . fromInteger
+integerConstant LongRank Unsigned = IntegerConstant . CULong . fromInteger
+
+floatingConstant :: FloatingRank -> Double -> Constant
+floatingConstant DoubleRank = FloatingConstant . CDouble
+
+zeroConstant :: CType -> Maybe Constant
+zeroConstant (IntegerType rank signedness) = Just $ integerConstant rank signedness 0
+zeroConstant (FloatingType rank) = Just $ floatingConstant rank 0
+zeroConstant (FunctionType _ _) = Nothing
+
+oneConstant :: CType -> Maybe Constant
+oneConstant (IntegerType rank signedness) = Just $ integerConstant rank signedness 1
+oneConstant (FloatingType rank) = Just $ floatingConstant rank 1
+oneConstant (FunctionType _ _) = Nothing
 
 instance PrettyPrinter Constant where
   pretty :: Constant -> T.Text

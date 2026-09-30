@@ -62,7 +62,7 @@ lowerFunction :: LowerablePhase p => SymbolTable -> C.FunctionDeclaration p -> M
 lowerFunction _ (C.FunctionDeclaration _ _ _ Nothing _) = Nothing
 lowerFunction table (C.FunctionDeclaration _ name parameters (Just body) _) =
   Just (Function name global parameters
-    (instructions state ++ [Return (Constant (integerConstant (IntegerType IntRank Signed) 0))]), state)
+    (instructions state ++ [Return (Constant (CC.integerConstant IntRank Signed 0))]), state)
   where
     initial = LowerState name 1 1 table []
     state = execState (lowerBlock body) initial
@@ -90,9 +90,15 @@ lowerStaticVariables = mapMaybe lower . Map.toList
   where
     lower :: (ValueName, Symbol) -> Maybe TopLevel
     lower (NamedValue name, Symbol typ (StaticAttributes initial global)) = case initial of
-      Initial value -> Just $ StaticVariable name global value
-      Tentative     -> Just . StaticVariable name global $ integerConstant typ 0
-      NoInitializer -> Nothing
+      Initial value ->
+        Just $ StaticVariable name global value
+      Tentative     ->
+        Just . StaticVariable name global $ case typ of
+          (IntegerType rank signedness) -> CC.integerConstant rank signedness 0
+          (FloatingType rank)           -> CC.floatingConstant rank 0.0
+          (FunctionType _ _)            -> error "FunctionType can't be a static initializer"
+      NoInitializer ->
+        Nothing
     lower _ = Nothing
 
 emit :: Instruction -> Lower ()
@@ -201,7 +207,7 @@ lowerUnlabeled statement = case statement of
         breakLabel = appendLabel base "_break"
     lowerForInit initial
     emit (Label start)
-    value <- maybe (pure (Constant (integerConstant (IntegerType IntRank Signed) 1))) lowerExpression condition
+    value <- maybe (pure (Constant (CC.integerConstant IntRank Signed 1))) lowerExpression condition
     emit (JumpIfZero value breakLabel)
     lowerStatement body
     emit (Label continue)
@@ -288,15 +294,25 @@ lowerUnary typ operator operand = do
 
 lowerPreAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
 lowerPreAssignment typ operator operand = do
+  one <-
+    maybe
+      (error "TACKY invariant violated: incremented value has no numeric type")
+      (pure . Constant)
+      (CC.oneConstant typ)
   destination <- lowerExpression operand
-  emit (Binary operator destination (Constant (integerConstant typ 1)) destination)
+  emit (Binary operator destination one destination)
   pure destination
 
 lowerPostAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
 lowerPostAssignment typ operator operand = do
+  one <-
+    maybe
+      (error "TACKY invariant violated: incremented value has no numeric type")
+      (pure . Constant)
+      (CC.oneConstant typ)
   destination <- lowerExpression operand
   temporary <- newTemporary typ
-  emitMany [Copy destination temporary, Binary operator destination (Constant (integerConstant typ 1)) destination]
+  emitMany [Copy destination temporary, Binary operator destination one destination]
   pure temporary
 
 lowerBinary :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> C.Exp p -> Lower Value
@@ -315,8 +331,8 @@ lowerAnd left right = do
   result <- newTemporary (IntegerType IntRank Signed)
   emit (JumpIfZero leftValue falseLabel)
   rightValue <- lowerExpression right
-  emitMany [JumpIfZero rightValue falseLabel, Copy (Constant (integerConstant (IntegerType IntRank Signed) 1)) result, Jump end,
-            Label falseLabel, Copy (Constant (integerConstant (IntegerType IntRank Signed) 0)) result, Label end]
+  emitMany [JumpIfZero rightValue falseLabel, Copy (Constant (CC.integerConstant IntRank Signed 1)) result, Jump end,
+            Label falseLabel, Copy (Constant (CC.integerConstant IntRank Signed 0)) result, Label end]
   pure result
 
 lowerOr :: LowerablePhase p => C.Exp p -> C.Exp p -> Lower Value
@@ -327,8 +343,8 @@ lowerOr left right = do
   result <- newTemporary (IntegerType IntRank Signed)
   emit (JumpIfNotZero leftValue trueLabel)
   rightValue <- lowerExpression right
-  emitMany [JumpIfNotZero rightValue trueLabel, Copy (Constant (integerConstant (IntegerType IntRank Signed) 0)) result, Jump end,
-            Label trueLabel, Copy (Constant (integerConstant (IntegerType IntRank Signed) 1)) result, Label end]
+  emitMany [JumpIfNotZero rightValue trueLabel, Copy (Constant (CC.integerConstant IntRank Signed 0)) result, Jump end,
+            Label trueLabel, Copy (Constant (CC.integerConstant IntRank Signed 1)) result, Label end]
   pure result
 
 binaryOperator :: C.BinaryOperator -> BinaryOperator
@@ -398,15 +414,3 @@ convertValue targetType src = do
           error "Unsupported TACKY conversion"
       pure dst
 
-integerConstant :: CType -> Integer -> CC.Constant
-integerConstant typ value = case typ of
-  IntegerType IntRank Signed ->
-    CC.IntegerConstant (CC.CInt (fromInteger value))
-  IntegerType IntRank Unsigned ->
-    CC.IntegerConstant (CC.CUInt (fromInteger value))
-  IntegerType LongRank Signed ->
-    CC.IntegerConstant (CC.CLong (fromInteger value))
-  IntegerType LongRank Unsigned ->
-    CC.IntegerConstant (CC.CULong (fromInteger value))
-  _ ->
-    error "Expected a supported signed integer type"
