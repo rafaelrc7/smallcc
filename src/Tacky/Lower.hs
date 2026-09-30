@@ -18,9 +18,9 @@ import           Language.C.Name            (Identifier, LabelName (..),
                                              TemporaryId (..), UniqueId (..),
                                              identifierText)
 import qualified Language.C.Syntax          as C
-import           Language.C.Type            (CType (FunctionType, IntegerType),
-                                             IntegerRank (IntRank, LongRank),
-                                             Signedness (Signed, Unsigned))
+import           Language.C.Type            (CType (FloatingType, FunctionType, IntegerType),
+                                             FloatingRank (..),
+                                             IntegerRank (..), Signedness (..))
 import           Numeric.Natural            (Natural)
 import qualified Semantic.Symbol            as Semantic
 import           SemanticAnalyzer.Phase     (HasResolvedLabel (resolvedLabel),
@@ -365,6 +365,7 @@ convertValue targetType src = do
     else do
       dst <- newTemporary targetType
       case (srcType, targetType) of
+        -- Int to Int
         (IntegerType srcRank _, IntegerType targetRank _)
           | srcRank == targetRank ->
               emit $ Copy src dst
@@ -374,6 +375,22 @@ convertValue targetType src = do
           emit $ SignExtend src dst
         (IntegerType _ Unsigned, IntegerType _ _) ->
           emit (ZeroExtend src dst)
+
+        -- Floating to Floating
+        (FloatingType DoubleRank, FloatingType DoubleRank) ->
+          emit $ Copy src dst
+
+        -- Floating to Int
+        (FloatingType DoubleRank, IntegerType _ Signed) ->
+          emit $ DoubleToInt src dst
+        (FloatingType DoubleRank, IntegerType _ Unsigned) ->
+          emit $ DoubleToUInt src dst
+
+        -- Int to Floating
+        (IntegerType _ Signed, FloatingType DoubleRank) ->
+          emit $ IntToDouble src dst
+        (IntegerType _ Unsigned, FloatingType DoubleRank) ->
+          emit $ UIntToDouble src dst
 
         (FunctionType _ _, _) ->
           error "Unsupported TACKY conversion"

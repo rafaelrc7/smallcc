@@ -34,6 +34,10 @@ data Instruction
   | SignExtend Value Value
   | Truncate Value Value
   | ZeroExtend Value Value
+  | DoubleToInt Value Value
+  | DoubleToUInt Value Value
+  | IntToDouble Value Value
+  | UIntToDouble Value Value
   deriving (Show)
 
 data UnaryOperator = Complement | Negate | Not
@@ -58,7 +62,9 @@ data BinaryOperator
   | Remainder
   deriving (Show, Eq, Ord)
 
-data Value = Constant Constant | Variable ValueName
+data Value
+  = Constant Constant
+  | Variable ValueName
   deriving (Show, Eq, Ord)
 
 data TackyResult = TackyResult
