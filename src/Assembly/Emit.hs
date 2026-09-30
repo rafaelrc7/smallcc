@@ -64,6 +64,8 @@ emitTopLevel (StaticVariable name global alignment constant) = do
       IntegerConstant (CULong v) -> (".data\n", ".quad " <> number v <> "\n")
       FloatingConstant _ ->
         error "floating-point assembly emission is not implemented"
+emitTopLevel (StaticConstant _ _ _) =
+  error "floating-point static constant emission is not implemented"
 
 emitInstruction :: Instruction -> Emitter ()
 emitInstruction instruction = case instruction of
@@ -81,6 +83,10 @@ emitInstruction instruction = case instruction of
     | otherwise ->
     tell (binaryMnemonic operator <> suffix width <> " ") >> emitIntegerOperand width left >> tell ", " >> emitIntegerOperand width right
   Binary (FloatingFormat _) _ _ _ ->
+    error "floating-point assembly emission is not implemented"
+  Cvttsd2si {} ->
+    error "floating-point assembly emission is not implemented"
+  Cvtsi2sd {} ->
     error "floating-point assembly emission is not implemented"
   Cmp width left right ->
     operation "cmp" width [left, right]

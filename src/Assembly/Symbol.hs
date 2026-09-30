@@ -12,12 +12,17 @@ import qualified Tacky.Symbol    as T
 type SymbolTable = Map T.ValueName Symbol
 
 data Symbol
-  = SObjEntry ObjEntry
-  | SFunEntry FunEntry
+  = SObjEntry SymbolVisibility ObjEntry
+  | SFunEntry SymbolVisibility FunEntry
 
-data ObjEntry = ObjEntry
+data SymbolVisibility
+  = ExternalSymbol
+  | InternalSymbol
+  | LocalSymbol
+  deriving (Show, Eq)
+
+newtype ObjEntry = ObjEntry
   { objEntryType :: ObjectType
-  , objIsStatic  :: Bool
   }
 
 newtype FunEntry = FunEntry
@@ -28,21 +33,27 @@ fromTackySymbolTable :: T.SymbolTable -> SymbolTable
 fromTackySymbolTable = M.map fromTackySymbol
 
 fromTackySymbol :: T.Symbol -> Symbol
-fromTackySymbol (T.Symbol (FunctionType _ _) (T.FunctionAttributes isDefined _)) =
-  SFunEntry (FunEntry isDefined)
+fromTackySymbol (T.Symbol (FunctionType _ _) (T.FunctionAttributes isDefined isGlobal)) =
+  SFunEntry (linkageVisibility isGlobal) (FunEntry isDefined)
 fromTackySymbol (T.Symbol (FunctionType _ _) _) =
   error "TACKY invariant violated: function type has object attributes"
 
 fromTackySymbol (T.Symbol typ attrs) =
-  SObjEntry $ case attrs of
-    T.StaticAttributes {}   -> ObjEntry objectType True
-    T.LocalAttributes       -> ObjEntry objectType False
-    T.TemporaryAttributes   -> ObjEntry objectType False
-    T.FunctionAttributes {} -> error "TACKY invariant violated: object has function attributes"
+  SObjEntry visibility (ObjEntry objectType)
   where
+    visibility = case attrs of
+      T.StaticAttributes _ isGlobal -> linkageVisibility isGlobal
+      T.LocalAttributes             -> LocalSymbol
+      T.TemporaryAttributes         -> LocalSymbol
+      T.FunctionAttributes {}       -> error "TACKY invariant violated: object has function attributes"
+
     objectType = case objectTypeFromCType typ of
       Just value -> value
       Nothing -> error "TACKY invariant violated: unsupported backend object type"
+
+linkageVisibility :: Bool -> SymbolVisibility
+linkageVisibility True  = ExternalSymbol
+linkageVisibility False = InternalSymbol
 
 objectTypeFromCType :: CType -> Maybe ObjectType
 objectTypeFromCType (IntegerType rank signedness) =

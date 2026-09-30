@@ -21,6 +21,7 @@ import           Assembly.IR          (BinaryOperator (..),
                                        integerFormatWidth, objectTypeAlignment)
 import           Assembly.Symbol      (ObjEntry (ObjEntry),
                                        Symbol (SFunEntry, SObjEntry),
+                                       SymbolVisibility (ExternalSymbol),
                                        objectTypeFromCType)
 import           Control.Monad        (zipWithM)
 import           Control.Monad.Except (throwError)
@@ -38,7 +39,8 @@ generate (Tacky.Program topLevels) = do
   pure (Program generated)
 
 generateTopLevel :: Tacky.TopLevel -> AssemblyGenerator TopLevel
-generateTopLevel (Tacky.Function name global parameters body) = do
+generateTopLevel (Tacky.Function name _ parameters body) = do
+  global <- isExternalSymbol (Tacky.NamedValue name)
   body' <- concat <$> mapM generateInstruction body
   registerParameters <- zipWithM moveRegisterParameter registers argumentRegisters
   stackParameters <- zipWithM moveStackParameter stack [0 ..]
@@ -59,7 +61,8 @@ generateTopLevel (Tacky.Function name global parameters body) = do
         (Memory (Stack (StackOffset (16 + 8 * index))))
         (Memory (Pseudo parameterName))
 
-generateTopLevel (Tacky.StaticVariable name global initial) = do
+generateTopLevel (Tacky.StaticVariable name _ initial) = do
+  global <- isExternalSymbol (Tacky.NamedValue name)
   alignment <- objectTypeAlignment <$> symbolObjectType (Tacky.NamedValue name)
   pure (StaticVariable name global alignment initial)
 
@@ -259,8 +262,15 @@ symbolObjectType :: Tacky.ValueName -> AssemblyGenerator ObjectType
 symbolObjectType name = do
   symbol <- getBackendSymbol name
   case symbol of
-    SObjEntry (ObjEntry objectType _) -> pure objectType
-    SFunEntry _ -> throwError (assemblyError (FunctionUsedAsObject name))
+    SObjEntry _ (ObjEntry objectType) -> pure objectType
+    SFunEntry _ _ -> throwError (assemblyError (FunctionUsedAsObject name))
+
+isExternalSymbol :: Tacky.ValueName -> AssemblyGenerator Bool
+isExternalSymbol name = do
+  symbol <- getBackendSymbol name
+  pure $ case symbol of
+    SObjEntry visibility _ -> visibility == ExternalSymbol
+    SFunEntry visibility _ -> visibility == ExternalSymbol
 
 symbolWidth :: Tacky.ValueName -> AssemblyGenerator Width
 symbolWidth name = do

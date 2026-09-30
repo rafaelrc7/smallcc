@@ -10,7 +10,8 @@ import           Assembly.IR                (Alignment (Alignment),
                                              objectTypeSize)
 import           Assembly.Error             (AssemblyErrorKind (..), assemblyError)
 import           Assembly.Generator         (AssemblyGenerator, getBackendSymbol)
-import           Assembly.Symbol            (ObjEntry (..), Symbol (..))
+import           Assembly.Symbol            (ObjEntry (..), Symbol (..),
+                                             SymbolVisibility (LocalSymbol))
 import           Control.Monad.Except       (throwError)
 import           Control.Monad.State.Strict (StateT, get, lift, put, runStateT)
 import           Data.Map                   (Map, (!?))
@@ -58,17 +59,16 @@ allocate (Program topLevels) = mapM allocateTopLevel topLevels
     allocateMemoryOperand (Pseudo name) = do
       symbol <- lift (getBackendSymbol name)
       case symbol of
-        SFunEntry _ ->
+        SFunEntry _ _ ->
           throwError (assemblyError (FunctionUsedAsObject name))
-        SObjEntry (ObjEntry objectType isStatic) ->
-          if not isStatic
-            then stack name objectType
-            else
-              case name of
-                NamedValue identifier ->
-                  pure (Data identifier)
-                TemporaryValue _ ->
-                  throwError (assemblyError (StaticTemporaryValue name))
+        SObjEntry LocalSymbol (ObjEntry objectType) ->
+          stack name objectType
+        SObjEntry _ (ObjEntry _) ->
+          case name of
+            NamedValue identifier ->
+              pure (Data identifier)
+            TemporaryValue _ ->
+              throwError (assemblyError (StaticTemporaryValue name))
 
     allocateMemoryOperand operand = pure operand
 
