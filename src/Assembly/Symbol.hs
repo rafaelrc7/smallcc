@@ -12,8 +12,13 @@ import qualified Tacky.Symbol    as T
 type SymbolTable = Map T.ValueName Symbol
 
 data Symbol
-  = SObjEntry SymbolVisibility ObjEntry
+  = SObjEntry ObjectStorage ObjEntry
   | SFunEntry SymbolVisibility FunEntry
+
+data ObjectStorage
+  = AutomaticStorage
+  | StaticStorage SymbolVisibility
+  deriving (Show, Eq)
 
 data SymbolVisibility
   = ExternalSymbol
@@ -39,13 +44,13 @@ fromTackySymbol (T.Symbol (FunctionType _ _) _) =
   error "TACKY invariant violated: function type has object attributes"
 
 fromTackySymbol (T.Symbol typ attrs) =
-  SObjEntry visibility (ObjEntry objectType)
+  SObjEntry storage (ObjEntry objectType)
   where
-    visibility = case attrs of
-      T.StaticAttributes _ isGlobal -> linkageVisibility isGlobal
-      T.LocalAttributes             -> LocalSymbol
-      T.TemporaryAttributes         -> LocalSymbol
-      T.FunctionAttributes {}       -> error "TACKY invariant violated: object has function attributes"
+    storage = case attrs of
+      T.StaticAttributes _ isGlobal -> StaticStorage (linkageVisibility isGlobal)
+      T.LocalAttributes -> AutomaticStorage
+      T.TemporaryAttributes -> AutomaticStorage
+      T.FunctionAttributes {} -> error "TACKY invariant violated: object has function attributes"
 
     objectType = case objectTypeFromCType typ of
       Just value -> value

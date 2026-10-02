@@ -15,6 +15,7 @@ module Language.C.Constant (
   integerConstantZip',
   integerConstant,
   floatingConstant,
+  floatingConstantBits,
   oneConstant,
   zeroConstant,
 ) where
@@ -24,6 +25,7 @@ import           Data.Bits           (Bits)
 import           Data.Int            (Int32, Int64)
 import qualified Data.Text           as T
 import           Data.Word           (Word32, Word64)
+import           GHC.Float           (castDoubleToWord64)
 import           Language.C.Type     (CType (FloatingType, FunctionType, IntegerType),
                                       FloatingRank (DoubleRank),
                                       IntegerRank (..), Signedness (..))
@@ -60,6 +62,9 @@ integerConstantVal (CULong v) = fromIntegral v
 
 floatingConstantVal :: CFloatingConstant -> Double
 floatingConstantVal (CDouble value) = value
+
+floatingConstantBits ::  CFloatingConstant -> Word64
+floatingConstantBits (CDouble value) = castDoubleToWord64 value
 
 constantInteger :: CIntegerConstant -> Integer
 constantInteger = integerConstantVal

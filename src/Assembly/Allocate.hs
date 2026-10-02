@@ -1,5 +1,9 @@
 module Assembly.Allocate (AllocatedTopLevel (..), allocate) where
 
+import           Assembly.Error             (AssemblyErrorKind (..),
+                                             assemblyError)
+import           Assembly.Generator         (AssemblyGenerator,
+                                             getBackendSymbol)
 import           Assembly.IR                (Alignment (Alignment),
                                              Instruction (Binary, Cmp, Div, Idiv, Mov, MovZeroExtend, Movsx, Push, SetCC, Unary),
                                              MemoryOperand (Data, Pseudo, Stack),
@@ -8,10 +12,9 @@ import           Assembly.IR                (Alignment (Alignment),
                                              StackOffset (StackOffset, getStackOffset),
                                              TopLevel (..), objectTypeAlignment,
                                              objectTypeSize)
-import           Assembly.Error             (AssemblyErrorKind (..), assemblyError)
-import           Assembly.Generator         (AssemblyGenerator, getBackendSymbol)
-import           Assembly.Symbol            (ObjEntry (..), Symbol (..),
-                                             SymbolVisibility (LocalSymbol))
+import           Assembly.Symbol            (ObjEntry (..),
+                                             ObjectStorage (AutomaticStorage, StaticStorage),
+                                             Symbol (..))
 import           Control.Monad.Except       (throwError)
 import           Control.Monad.State.Strict (StateT, get, lift, put, runStateT)
 import           Data.Map                   (Map, (!?))
@@ -61,9 +64,9 @@ allocate (Program topLevels) = mapM allocateTopLevel topLevels
       case symbol of
         SFunEntry _ _ ->
           throwError (assemblyError (FunctionUsedAsObject name))
-        SObjEntry LocalSymbol (ObjEntry objectType) ->
+        SObjEntry AutomaticStorage (ObjEntry objectType) ->
           stack name objectType
-        SObjEntry _ (ObjEntry _) ->
+        SObjEntry (StaticStorage _) (ObjEntry _) ->
           case name of
             NamedValue identifier ->
               pure (Data identifier)

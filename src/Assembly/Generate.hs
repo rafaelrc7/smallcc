@@ -4,29 +4,37 @@
 module Assembly.Generate (generate) where
 
 import           Assembly.Error       (AssemblyErrorKind (..), assemblyError)
-import           Assembly.Generator   (AssemblyGenerator, getBackendSymbol)
-import           Assembly.IR          (BinaryOperator (..),
+import           Assembly.Generator   (AssemblyGenerator,
+                                       AssemblyGeneratorState (floatingStaticConstants),
+                                       getBackendSymbol, getFloatingConstant)
+import           Assembly.IR          (Alignment (Alignment),
+                                       BinaryOperator (..),
                                        Conditional (A, AE, B, BE, E, G, GE, L, LE, NE),
+                                       FloatingOperand,
                                        GPRegister (AX, CX, DI, DX, R8, R9, SI, SP),
                                        Instruction (Binary, Call, Cdq, Cmp, Div, Idiv, Jmp, JmpCC, Label, Mov, MovZeroExtend, Movsx, Push, Ret, SetCC, Unary),
                                        IntegerBinaryOperator, IntegerOperand,
-                                       MemoryOperand (Pseudo, Stack),
+                                       MemoryOperand (Data, Pseudo, Stack),
                                        ObjectType (FloatingObject, IntegerObject),
                                        Operand (Imm, Memory, Reg),
                                        OperandFormat (IntegerFormat),
                                        Program (..), StackOffset (StackOffset),
-                                       TopLevel (Function, StaticVariable),
+                                       TopLevel (Function, StaticConstant, StaticVariable),
                                        UnaryOperator (Neg, Not), Width (..),
                                        integerFormatSignedness,
                                        integerFormatWidth, objectTypeAlignment)
 import           Assembly.Symbol      (ObjEntry (ObjEntry),
+                                       ObjectStorage (StaticStorage),
                                        Symbol (SFunEntry, SObjEntry),
                                        SymbolVisibility (ExternalSymbol),
                                        objectTypeFromCType)
 import           Control.Monad        (zipWithM)
 import           Control.Monad.Except (throwError)
+import           Control.Monad.State  (gets)
+import qualified Data.Map             as M
 import           Data.Text            (Text)
 import qualified Data.Text            as Text
+import           Language.C.Constant  (CFloatingConstant)
 import qualified Language.C.Constant  as CC
 import           Language.C.Name      (Identifier)
 import           Language.C.Type      (Signedness (Signed, Unsigned))
@@ -36,7 +44,8 @@ import qualified Tacky.Symbol         as Tacky
 generate :: Tacky.Program -> AssemblyGenerator Program
 generate (Tacky.Program topLevels) = do
   generated <- mapM generateTopLevel topLevels
-  pure (Program generated)
+  generatedConstants <- generateStaticFloatingConstants
+  pure (Program (generatedConstants <> generated))
 
 generateTopLevel :: Tacky.TopLevel -> AssemblyGenerator TopLevel
 generateTopLevel (Tacky.Function name _ parameters body) = do
@@ -66,17 +75,25 @@ generateTopLevel (Tacky.StaticVariable name _ initial) = do
   alignment <- objectTypeAlignment <$> symbolObjectType (Tacky.NamedValue name)
   pure (StaticVariable name global alignment initial)
 
+generateStaticFloatingConstants :: AssemblyGenerator [TopLevel]
+generateStaticFloatingConstants =
+  gets (M.elems . floatingStaticConstants) >>= mapM generateStaticFloatingConstant
+
+generateStaticFloatingConstant :: (Identifier, CFloatingConstant) -> AssemblyGenerator TopLevel
+generateStaticFloatingConstant (label, constant@(CC.CDouble _)) = do
+  pure $ StaticConstant label (Alignment 8) (CC.FloatingConstant constant)
+
 generateInstruction :: Tacky.Instruction -> AssemblyGenerator [Instruction]
 generateInstruction instruction = case instruction of
   Tacky.Return value -> do
     width <- valueWidth value
-    operand <- integerOperand value
+    operand <- integerValueOperand value
     pure [Mov (IntegerFormat width) operand (Reg AX), Ret]
   Tacky.Unary Tacky.Not source destination -> do
     sourceWidth <- valueWidth source
     destinationWidth <- valueWidth destination
-    sourceOperand <- integerOperand source
-    destinationOperand <- integerOperand destination
+    sourceOperand <- integerValueOperand source
+    destinationOperand <- integerValueOperand destination
     pure [Cmp sourceWidth (Imm 0) sourceOperand, Mov (IntegerFormat destinationWidth) (Imm 0) destinationOperand, SetCC E destinationOperand]
   Tacky.Unary Tacky.Complement source destination -> unary Not source destination
   Tacky.Unary Tacky.Negate source destination -> unary Neg source destination
@@ -85,26 +102,26 @@ generateInstruction instruction = case instruction of
   Tacky.Jump label -> pure [Jmp label]
   Tacky.JumpIfZero value label -> do
     width <- valueWidth value
-    operand <- integerOperand value
+    operand <- integerValueOperand value
     pure [Cmp width (Imm 0) operand, JmpCC E label]
   Tacky.JumpIfNotZero value label -> do
     width <- valueWidth value
-    operand <- integerOperand value
+    operand <- integerValueOperand value
     pure [Cmp width (Imm 0) operand, JmpCC NE label]
   Tacky.Label label -> pure [Label label]
   Tacky.FunCall name arguments destination -> generateCall name arguments destination
   Tacky.SignExtend src dst -> do
-    source <- integerOperand src
-    destination <- integerOperand dst
+    source <- integerValueOperand src
+    destination <- integerValueOperand dst
     pure [Movsx source destination]
   Tacky.Truncate src dst -> do
     width <- valueWidth dst
-    source <- integerOperand src
-    destination <- integerOperand dst
+    source <- integerValueOperand src
+    destination <- integerValueOperand dst
     pure [Mov (IntegerFormat width) source destination]
   Tacky.ZeroExtend src dst -> do
-    source <- integerOperand src
-    destination <- integerOperand dst
+    source <- integerValueOperand src
+    destination <- integerValueOperand dst
     pure [MovZeroExtend source destination]
   Tacky.DoubleToInt {} -> unsupported "double-to-integer conversion"
   Tacky.DoubleToUInt {} -> unsupported "double-to-unsigned conversion"
@@ -114,15 +131,15 @@ generateInstruction instruction = case instruction of
 generateCopy :: Tacky.Value -> Tacky.Value -> AssemblyGenerator [Instruction]
 generateCopy source destination = do
   width <- valueWidth destination
-  sourceOperand <- integerOperand source
-  destinationOperand <- integerOperand destination
+  sourceOperand <- integerValueOperand source
+  destinationOperand <- integerValueOperand destination
   pure [Mov (IntegerFormat width) sourceOperand destinationOperand]
 
 unary :: UnaryOperator -> Tacky.Value -> Tacky.Value -> AssemblyGenerator [Instruction]
 unary operator source destination = do
   width <- valueWidth destination
-  sourceOperand <- integerOperand source
-  destinationOperand <- integerOperand destination
+  sourceOperand <- integerValueOperand source
+  destinationOperand <- integerValueOperand destination
   pure [Mov (IntegerFormat width) sourceOperand destinationOperand, Unary width operator destinationOperand]
 
 generateBinary :: Tacky.BinaryOperator -> Tacky.Value -> Tacky.Value -> Tacky.Value -> AssemblyGenerator [Instruction]
@@ -140,9 +157,9 @@ generateBinary operator left right destination = case operator of
   _ -> do
     destinationWidth <- valueWidth destination
     operation <- binaryOperator operator
-    leftOperand <- integerOperand left
-    rightOperand <- integerOperand right
-    destinationOperand <- integerOperand destination
+    leftOperand <- integerValueOperand left
+    rightOperand <- integerValueOperand right
+    destinationOperand <- integerValueOperand destination
     pure
       [ Mov (IntegerFormat destinationWidth) leftOperand destinationOperand
       , Binary (IntegerFormat destinationWidth) operation rightOperand destinationOperand
@@ -151,9 +168,9 @@ generateBinary operator left right destination = case operator of
     comparison condition = do
       leftWidth <- valueWidth left
       destinationWidth <- valueWidth destination
-      leftOperand <- integerOperand left
-      rightOperand <- integerOperand right
-      destinationOperand <- integerOperand destination
+      leftOperand <- integerValueOperand left
+      rightOperand <- integerValueOperand right
+      destinationOperand <- integerValueOperand destination
       pure
         [ Cmp leftWidth rightOperand leftOperand
         , Mov (IntegerFormat destinationWidth) (Imm 0) destinationOperand
@@ -168,9 +185,9 @@ generateBinary operator left right destination = case operator of
 
     division resultRegister = do
       destinationWidth <- valueWidth destination
-      leftOperand <- integerOperand left
-      rightOperand <- integerOperand right
-      destinationOperand <- integerOperand destination
+      leftOperand <- integerValueOperand left
+      rightOperand <- integerValueOperand right
+      destinationOperand <- integerValueOperand destination
       signedness <- valueSignedness left
       let extensionInstruction = case signedness of
             Signed   -> [Cdq destinationWidth]
@@ -185,9 +202,9 @@ generateBinary operator left right destination = case operator of
 
     shift (signedOperation, unsignedOperation) = do
       destinationWidth <- valueWidth destination
-      leftOperand <- integerOperand left
-      rightOperand <- integerOperand right
-      destinationOperand <- integerOperand destination
+      leftOperand <- integerValueOperand left
+      rightOperand <- integerValueOperand right
+      destinationOperand <- integerValueOperand destination
       signedness <- valueSignedness left
       let operation = case signedness of
             Signed   -> signedOperation
@@ -202,7 +219,7 @@ generateCall name arguments destination = do
   registerMoves <- zipWithM moveRegisterArgument registerArguments argumentRegisters
   stackPushes <- concat <$> mapM pushArgument stackArguments
   destinationWidth <- valueWidth destination
-  destinationOperand <- integerOperand destination
+  destinationOperand <- integerValueOperand destination
   pure (paddingInstruction <> registerMoves <> stackPushes <> [Call name] <> cleanupInstruction <> [Mov (IntegerFormat destinationWidth) (Reg AX) destinationOperand])
   where
     (registerArguments, stackArguments') = splitAt 6 arguments
@@ -215,12 +232,12 @@ generateCall name arguments destination = do
 
     moveRegisterArgument value register = do
       width <- valueWidth value
-      operand <- integerOperand value
+      operand <- integerValueOperand value
       pure (Mov (IntegerFormat width) operand (Reg register))
 
 pushArgument :: Tacky.Value -> AssemblyGenerator [Instruction]
 pushArgument value = do
-  operand <- integerOperand value
+  operand <- integerValueOperand value
   case operand of
     immediate@Imm {} -> pure [Push immediate]
     register@Reg {} -> pure [Push register]
@@ -228,14 +245,28 @@ pushArgument value = do
       width <- valueWidth value
       pure [Mov (IntegerFormat width) memory (Reg AX), Push (Reg AX)]
 
-integerOperand :: Tacky.Value -> AssemblyGenerator IntegerOperand
-integerOperand (Tacky.Constant (CC.IntegerConstant constant)) = pure (Imm (CC.constantInteger constant))
-integerOperand (Tacky.Constant (CC.FloatingConstant _)) = unsupported "floating constant used as an integer operand"
-integerOperand (Tacky.Variable name) = do
+integerValueOperand :: Tacky.Value -> AssemblyGenerator IntegerOperand
+integerValueOperand (Tacky.Constant (CC.IntegerConstant constant)) =
+  pure (Imm (CC.constantInteger constant))
+integerValueOperand (Tacky.Constant (CC.FloatingConstant _)) =
+  unsupported "floating object used as an integer operand"
+integerValueOperand (Tacky.Variable name) = do
   objectType <- symbolObjectType name
   case objectType of
     IntegerObject {} -> pure (Memory (Pseudo name))
     FloatingObject {} -> unsupported "floating object used as an integer operand"
+
+floatingValueOperand :: Tacky.Value -> AssemblyGenerator FloatingOperand
+floatingValueOperand (Tacky.Constant (CC.FloatingConstant constant)) = do
+  constantLabel <- getFloatingConstant constant
+  pure (Memory (Data constantLabel))
+floatingValueOperand (Tacky.Constant (CC.IntegerConstant _)) =
+  unsupported "integer object used as a floating operand"
+floatingValueOperand (Tacky.Variable name) = do
+  objectType <- symbolObjectType name
+  case objectType of
+    FloatingObject {} -> pure (Memory (Pseudo name))
+    IntegerObject {}  -> unsupported "integer object used as a floating operand"
 
 valueObjectType :: Tacky.Value -> AssemblyGenerator ObjectType
 valueObjectType (Tacky.Constant constant) =
@@ -269,8 +300,9 @@ isExternalSymbol :: Tacky.ValueName -> AssemblyGenerator Bool
 isExternalSymbol name = do
   symbol <- getBackendSymbol name
   pure $ case symbol of
-    SObjEntry visibility _ -> visibility == ExternalSymbol
-    SFunEntry visibility _ -> visibility == ExternalSymbol
+    SObjEntry (StaticStorage ExternalSymbol) _ -> True
+    SObjEntry _ _                              -> False
+    SFunEntry visibility _                     -> visibility == ExternalSymbol
 
 symbolWidth :: Tacky.ValueName -> AssemblyGenerator Width
 symbolWidth name = do

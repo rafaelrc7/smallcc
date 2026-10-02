@@ -5,15 +5,16 @@
 
 module Assembly.Emit (emit) where
 
-import           Assembly.IR                 (Alignment (getAlignment),
+import           Assembly.IR                 (Alignment (Alignment, getAlignment),
                                               BinaryOperator (..),
-                                              Conditional (..),
-                                              GPRegister (..),
+                                              Conditional (..), GPRegister (..),
+                                              Instruction (..),
                                               IntegerBinaryOperator,
-                                              Instruction (..), IntegerOperand,
-                                              MemoryOperand (..), Program (..),
+                                              IntegerOperand,
+                                              MemoryOperand (..),
                                               Operand (Imm, Memory, Reg),
                                               OperandFormat (FloatingFormat, IntegerFormat),
+                                              Program (..),
                                               StackOffset (getStackOffset),
                                               TopLevel (..), UnaryOperator (..),
                                               Width (..))
@@ -27,6 +28,7 @@ import           Data.Text                   (Text)
 import qualified Data.Text                   as Text
 import           Language.C.Constant         (CIntegerConstant (CInt, CLong, CUInt, CULong),
                                               Constant (FloatingConstant, IntegerConstant))
+import qualified Language.C.Constant         as CC
 import           Language.C.Name             (Identifier, identifierText,
                                               labelText)
 
@@ -64,7 +66,9 @@ emitTopLevel (StaticVariable name global alignment constant) = do
       IntegerConstant (CULong v) -> (".data\n", ".quad " <> number v <> "\n")
       FloatingConstant _ ->
         error "floating-point assembly emission is not implemented"
-emitTopLevel (StaticConstant _ _ _) =
+emitTopLevel (StaticConstant label (Alignment alignment) (CC.FloatingConstant (CC.CDouble value))) =
+  error "floating-point static constant emission is not implemented"
+emitTopLevel (StaticConstant _label (Alignment _alignment) (CC.IntegerConstant _value)) =
   error "floating-point static constant emission is not implemented"
 
 emitInstruction :: Instruction -> Emitter ()
@@ -127,8 +131,8 @@ operation _ _ _ = error "Invalid call to operation"
 
 emitIntegerOperand :: Width -> IntegerOperand -> Emitter ()
 emitIntegerOperand width operand = case operand of
-  Reg register -> tell (registerName width register)
-  Imm value    -> tell ("$" <> number value)
+  Reg register  -> tell (registerName width register)
+  Imm value     -> tell ("$" <> number value)
   Memory memory -> emitMemoryOperand memory
 
 emitMemoryOperand :: MemoryOperand -> Emitter ()
