@@ -60,15 +60,19 @@ lowerProgram semanticSymbols (C.Program declarations) =
 
 lowerFunction :: LowerablePhase p => SymbolTable -> C.FunctionDeclaration p -> Maybe (TopLevel, LowerState)
 lowerFunction _ (C.FunctionDeclaration _ _ _ Nothing _) = Nothing
-lowerFunction table (C.FunctionDeclaration _ name parameters (Just body) _) =
-  Just (Function name global parameters
-    (instructions state ++ [Return (Constant (CC.integerConstant IntRank Signed 0))]), state)
+lowerFunction table (C.FunctionDeclaration annotation name parameters (Just body) _) =
+  Just (Function name global parameters (instructions state ++ [Return defaultReturn]), state)
   where
     initial = LowerState name 1 1 table []
     state = execState (lowerBlock body) initial
     global = case Map.lookup (NamedValue name) table of
       Just (Symbol _ (FunctionAttributes _ value)) -> value
       _                                            -> False
+    defaultReturn = case getType annotation of
+      FunctionType _ returnType -> case CC.zeroConstant returnType of
+        Just value -> Constant value
+        Nothing -> error "TACKY invariant violated: function return type has no zero value"
+      _ -> error "TACKY invariant violated: function declaration has a non-function type"
 
 convertSymbols :: Semantic.SymbolTable -> SymbolTable
 convertSymbols = Map.fromList . map convert . Map.toList
