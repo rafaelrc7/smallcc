@@ -3,13 +3,15 @@
 module Assembly.Fixup (fixup) where
 
 import           Assembly.Allocate (AllocatedTopLevel (..))
-import           Assembly.IR       (BinaryOperator (LogicalShiftLeft, LogicalShiftRight, Mult, ShiftLeft, ShiftRight, Sub),
-                                    Instruction (Binary, Cmp, Div, Idiv, Mov, MovZeroExtend, Movsx, Push),
-                                    Operand (Imm, Reg),
-                                    OperandFormat (IntegerFormat), Program (..),
+import           Assembly.IR       (BinaryOperator (LogicalShiftLeft, LogicalShiftRight, Mult, ShiftLeft, ShiftRight, Sub, XorFloat),
+                                    FloatingFormat (DoubleFormat),
+                                    Instruction (Binary, Cmp, Cvtsi2sd, Cvttsd2si, Div, FloatCmp, Idiv, Mov, MovZeroExtend, Movsx, Push, PushFloat),
+                                    Operand (Imm, Reg, XMM),
+                                    OperandFormat (FloatingFormat, IntegerFormat), Program (..),
                                     GPRegister (CX, R10, R11, SP),
                                     TopLevel (Function, StaticConstant, StaticVariable),
                                     Width (Byte, Longword, Quadword),
+                                    XMMRegister (XMM14, XMM15),
                                     isMemoryOperand)
 import           Data.Int          (Int32)
 
@@ -47,6 +49,61 @@ fixInstruction instruction = case instruction of
         rewrite
           [ Mov (IntegerFormat width) source (Reg R10)
           , Mov (IntegerFormat width) (Reg R10) destination
+          ]
+
+  Mov (FloatingFormat DoubleFormat) source destination
+    | isMemoryOperand source && isMemoryOperand destination ->
+        rewrite
+          [ Mov (FloatingFormat DoubleFormat) source (XMM XMM14)
+          , Mov (FloatingFormat DoubleFormat) (XMM XMM14) destination
+          ]
+
+  Binary (FloatingFormat DoubleFormat) operator source destination
+    | isMemoryOperand destination ->
+        rewrite
+          [ Mov (FloatingFormat DoubleFormat) destination (XMM XMM14)
+          , Binary (FloatingFormat DoubleFormat) operator source (XMM XMM14)
+          , Mov (FloatingFormat DoubleFormat) (XMM XMM14) destination
+          ]
+
+  Binary (FloatingFormat DoubleFormat) XorFloat source destination
+    | isMemoryOperand source ->
+        rewrite
+          [ Mov (FloatingFormat DoubleFormat) source (XMM XMM15)
+          , Binary (FloatingFormat DoubleFormat) XorFloat (XMM XMM15) destination
+          ]
+
+  FloatCmp source destination
+    | isMemoryOperand destination ->
+        rewrite
+          [ Mov (FloatingFormat DoubleFormat) destination (XMM XMM14)
+          , FloatCmp source (XMM XMM14)
+          ]
+
+  Cvttsd2si width source destination
+    | isMemoryOperand destination ->
+        rewrite
+          [ Cvttsd2si width source (Reg R10)
+          , Mov (IntegerFormat width) (Reg R10) destination
+          ]
+
+  Cvtsi2sd width source destination
+    | immediate@Imm {} <- source ->
+        rewrite
+          [ Mov (IntegerFormat width) immediate (Reg R10)
+          , Cvtsi2sd width (Reg R10) destination
+          ]
+    | isMemoryOperand destination ->
+        rewrite
+          [ Cvtsi2sd width source (XMM XMM14)
+          , Mov (FloatingFormat DoubleFormat) (XMM XMM14) destination
+          ]
+
+  PushFloat source
+    | isMemoryOperand source ->
+        rewrite
+          [ Mov (FloatingFormat DoubleFormat) source (XMM XMM14)
+          , PushFloat (XMM XMM14)
           ]
 
   -- Sign extension requires a register or memory source.

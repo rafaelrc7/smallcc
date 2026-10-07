@@ -53,6 +53,7 @@ data Instruction where
   MovZeroExtend :: IntegerOperand -> IntegerOperand -> Instruction
   Cvttsd2si :: Width -> FloatingOperand -> IntegerOperand -> Instruction
   Cvtsi2sd :: Width -> IntegerOperand -> FloatingOperand -> Instruction
+  FloatCmp :: FloatingOperand -> FloatingOperand -> Instruction
   Unary :: Width -> UnaryOperator -> IntegerOperand -> Instruction
   Binary :: OperandFormat operand -> BinaryOperator operand -> Operand operand -> Operand operand -> Instruction
   Cmp :: Width -> IntegerOperand -> IntegerOperand -> Instruction
@@ -64,6 +65,7 @@ data Instruction where
   SetCC :: Conditional -> IntegerOperand -> Instruction
   Label :: LabelName -> Instruction
   Push :: IntegerOperand -> Instruction
+  PushFloat :: FloatingOperand -> Instruction
   Call :: Identifier -> Instruction
   Ret :: Instruction
 
@@ -89,6 +91,7 @@ data BinaryOperator operand where
   Sub :: BinaryOperator operand
   Mult :: BinaryOperator operand
   DivFloat :: BinaryOperator 'FloatingOperands
+  XorFloat :: BinaryOperator 'FloatingOperands
   And :: BinaryOperator 'IntegerOperands
   Or :: BinaryOperator 'IntegerOperands
   Xor :: BinaryOperator 'IntegerOperands
@@ -117,6 +120,7 @@ data MemoryOperand
   = Pseudo ValueName
   | Stack StackOffset
   | Data Identifier
+  | LocalData Identifier
   deriving (Show, Eq)
 
 newtype StackOffset = StackOffset {getStackOffset :: Int}
@@ -133,6 +137,8 @@ data Conditional
   | AE
   | B
   | BE
+  | P
+  | NP
   deriving (Show)
 
 data GPRegister
@@ -156,6 +162,7 @@ data XMMRegister
 isMemoryOperand :: Operand operand -> Bool
 isMemoryOperand (Memory Stack {}) = True
 isMemoryOperand (Memory Data {})  = True
+isMemoryOperand (Memory LocalData {}) = True
 isMemoryOperand _                 = False
 
 isImmediateOperand :: IntegerOperand -> Bool

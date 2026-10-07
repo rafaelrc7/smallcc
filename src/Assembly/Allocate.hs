@@ -5,7 +5,7 @@ import           Assembly.Error             (AssemblyErrorKind (..),
 import           Assembly.Generator         (AssemblyGenerator,
                                              getBackendSymbol)
 import           Assembly.IR                (Alignment (Alignment),
-                                             Instruction (Binary, Cmp, Div, Idiv, Mov, MovZeroExtend, Movsx, Push, SetCC, Unary),
+                                             Instruction (Binary, Cmp, Cvtsi2sd, Cvttsd2si, Div, FloatCmp, Idiv, Mov, MovZeroExtend, Movsx, Push, PushFloat, SetCC, Unary),
                                              MemoryOperand (Data, Pseudo, Stack),
                                              ObjectType, Operand (Memory),
                                              Program (..),
@@ -45,6 +45,9 @@ allocate (Program topLevels) = mapM allocateTopLevel topLevels
       Mov format source destination -> Mov format <$> allocateOperand source <*> allocateOperand destination
       Movsx source destination -> Movsx <$> allocateOperand source <*> allocateOperand destination
       MovZeroExtend src dst -> MovZeroExtend <$> allocateOperand src <*> allocateOperand dst
+      Cvttsd2si width src dst -> Cvttsd2si width <$> allocateOperand src <*> allocateOperand dst
+      Cvtsi2sd width src dst -> Cvtsi2sd width <$> allocateOperand src <*> allocateOperand dst
+      FloatCmp src dst -> FloatCmp <$> allocateOperand src <*> allocateOperand dst
       Unary width operator operand -> Unary width operator <$> allocateOperand operand
       Binary format operator left right -> Binary format operator <$> allocateOperand left <*> allocateOperand right
       Cmp width left right -> Cmp width <$> allocateOperand left <*> allocateOperand right
@@ -52,6 +55,7 @@ allocate (Program topLevels) = mapM allocateTopLevel topLevels
       Div width operand -> Div width <$> allocateOperand operand
       SetCC condition operand -> SetCC condition <$> allocateOperand operand
       Push operand -> Push <$> allocateOperand operand
+      PushFloat operand -> PushFloat <$> allocateOperand operand
       other -> pure other
 
     allocateOperand :: Operand operand -> Allocator (Operand operand)

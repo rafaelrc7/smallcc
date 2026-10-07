@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds         #-}
 {-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE GADTs             #-}
 {-# LANGUAGE LambdaCase        #-}
@@ -10,14 +11,15 @@ import           Assembly.IR                 (Alignment (Alignment, getAlignment
                                               Conditional (..), GPRegister (..),
                                               Instruction (..),
                                               IntegerBinaryOperator,
-                                              IntegerOperand,
+                                              FloatingOperand, IntegerOperand,
                                               MemoryOperand (..),
-                                              Operand (Imm, Memory, Reg),
+                                              Operand (Imm, Memory, Reg, XMM),
+                                              OperandClass (FloatingOperands),
                                               OperandFormat (FloatingFormat, IntegerFormat),
                                               Program (..),
                                               StackOffset (getStackOffset),
                                               TopLevel (..), UnaryOperator (..),
-                                              Width (..))
+                                              Width (..), XMMRegister (..))
 import           Control.Monad               (when)
 import           Control.Monad.Reader        (ReaderT, ask, local, runReaderT)
 import           Control.Monad.Writer.Strict (Writer, execWriter, tell)
@@ -64,10 +66,15 @@ emitTopLevel (StaticVariable name global alignment constant) = do
       IntegerConstant (CUInt v)  -> (".data\n", ".long " <> number v <> "\n")
       IntegerConstant (CLong v)  -> (".data\n", ".quad " <> number v <> "\n")
       IntegerConstant (CULong v) -> (".data\n", ".quad " <> number v <> "\n")
-      FloatingConstant _ ->
-        error "floating-point assembly emission is not implemented"
-emitTopLevel (StaticConstant label (Alignment alignment) (CC.FloatingConstant (CC.CDouble value))) =
-  error "floating-point static constant emission is not implemented"
+      FloatingConstant floating ->
+        let bits = CC.floatingConstantBits floating
+        in if bits == 0
+          then (".bss\n", ".zero 8\n")
+          else (".data\n", ".quad " <> number bits <> "\n")
+emitTopLevel (StaticConstant label alignment (CC.FloatingConstant constant)) =
+  tell (".section .rodata\n" <> alignmentDirective <> ".L" <> identifierText label <> ":\n.quad " <> number (CC.floatingConstantBits constant) <> "\n")
+  where
+    alignmentDirective = ".balign " <> number (getAlignment alignment) <> "\n"
 emitTopLevel (StaticConstant _label (Alignment _alignment) (CC.IntegerConstant _value)) =
   error "floating-point static constant emission is not implemented"
 
@@ -75,8 +82,8 @@ emitInstruction :: Instruction -> Emitter ()
 emitInstruction instruction = case instruction of
   Mov (IntegerFormat width) source destination ->
     operation "mov" width [source, destination]
-  Mov (FloatingFormat _) _ _ ->
-    error "floating-point assembly emission is not implemented"
+  Mov (FloatingFormat _) source destination ->
+    operationFloat "movsd" source destination
   Movsx src dst ->
     tell "movslq " >> emitIntegerOperand Longword src >> tell ", " >> emitIntegerOperand Quadword dst
   Unary width operator operand ->
@@ -86,12 +93,14 @@ emitInstruction instruction = case instruction of
         tell (binaryMnemonic operator <> suffix width <> " " <> registerName Byte register <> ", ") >> emitIntegerOperand width right
     | otherwise ->
     tell (binaryMnemonic operator <> suffix width <> " ") >> emitIntegerOperand width left >> tell ", " >> emitIntegerOperand width right
-  Binary (FloatingFormat _) _ _ _ ->
-    error "floating-point assembly emission is not implemented"
-  Cvttsd2si {} ->
-    error "floating-point assembly emission is not implemented"
-  Cvtsi2sd {} ->
-    error "floating-point assembly emission is not implemented"
+  Binary (FloatingFormat _) operator source destination ->
+    operationFloat (floatingBinaryMnemonic operator) source destination
+  Cvttsd2si width source destination ->
+    tell ("cvttsd2si" <> suffix width <> " ") >> emitFloatingOperand source >> tell ", " >> emitIntegerOperand width destination
+  Cvtsi2sd width source destination ->
+    tell ("cvtsi2sd" <> suffix width <> " ") >> emitIntegerOperand width source >> tell ", " >> emitFloatingOperand destination
+  FloatCmp source destination ->
+    operationFloat "ucomisd" source destination
   Cmp width left right ->
     operation "cmp" width [left, right]
   Idiv width operand ->
@@ -116,6 +125,11 @@ emitInstruction instruction = case instruction of
     tell (".L" <> labelText label <> ":")
   Push operand ->
     tell ("pushq" <> " ") >> emitIntegerOperand Quadword operand
+  PushFloat operand -> do
+    tell "subq $8, %rsp\n"
+    tell "movsd "
+    emitFloatingOperand operand
+    tell ", (%rsp)"
   Call name ->
     do
     functions <- ask
@@ -129,16 +143,29 @@ operation :: Text -> Width -> [IntegerOperand] -> Emitter ()
 operation mnemonic width [left, right] = tell (mnemonic <> suffix width <> " ") >> emitIntegerOperand width left >> tell ", " >> emitIntegerOperand width right
 operation _ _ _ = error "Invalid call to operation"
 
+operationFloat :: Text -> FloatingOperand -> FloatingOperand -> Emitter ()
+operationFloat mnemonic left right = do
+  tell (mnemonic <> " ")
+  emitFloatingOperand left
+  tell ", "
+  emitFloatingOperand right
+
 emitIntegerOperand :: Width -> IntegerOperand -> Emitter ()
 emitIntegerOperand width operand = case operand of
   Reg register  -> tell (registerName width register)
   Imm value     -> tell ("$" <> number value)
   Memory memory -> emitMemoryOperand memory
 
+emitFloatingOperand :: FloatingOperand -> Emitter ()
+emitFloatingOperand operand = case operand of
+  XMM register  -> tell (xmmName register)
+  Memory memory -> emitMemoryOperand memory
+
 emitMemoryOperand :: MemoryOperand -> Emitter ()
 emitMemoryOperand memory = case memory of
   Stack offset -> tell (number (getStackOffset offset) <> "(%rbp)")
   Data name    -> tell (identifierText name <> "(%rip)")
+  LocalData name -> tell (".L" <> identifierText name <> "(%rip)")
   Pseudo _     -> error "pseudo register reached assembly emission"
 
 suffix :: Width -> Text
@@ -194,6 +221,13 @@ binaryMnemonic ShiftRight        = "sar"
 binaryMnemonic LogicalShiftLeft  = "shl"
 binaryMnemonic LogicalShiftRight = "shr"
 
+floatingBinaryMnemonic :: BinaryOperator 'FloatingOperands -> Text
+floatingBinaryMnemonic Add      = "addsd"
+floatingBinaryMnemonic Sub      = "subsd"
+floatingBinaryMnemonic Mult     = "mulsd"
+floatingBinaryMnemonic DivFloat = "divsd"
+floatingBinaryMnemonic XorFloat = "xorpd"
+
 conditionName :: Conditional -> Text
 conditionName E  = "e"
 conditionName NE = "ne"
@@ -205,6 +239,11 @@ conditionName A  = "a"
 conditionName AE = "ae"
 conditionName B  = "b"
 conditionName BE = "be"
+conditionName P  = "p"
+conditionName NP = "np"
+
+xmmName :: XMMRegister -> Text
+xmmName register = "%xmm" <> number (fromEnum register)
 
 number :: Show a => a -> Text
 number = Text.pack . show
