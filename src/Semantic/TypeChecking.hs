@@ -18,8 +18,9 @@ import           Data.Maybe                  (fromMaybe, isJust)
 import           Language.C.Annotation       (HasType (getType), Typed (..),
                                               TypedAssignment (..),
                                               ValueCategory (..))
-import           Language.C.Constant         (Constant (..), constantType,
-                                              zeroConstant)
+import           Language.C.Constant         (CIntegerConstant (CInt),
+                                              Constant (..), constantInteger,
+                                              constantType, zeroConstant)
 import           Language.C.Name             (Identifier)
 import           Language.C.Source           (HasSourceSpan)
 import           Language.C.Syntax           (AssignmentOperator (..),
@@ -34,7 +35,8 @@ import           Language.C.Syntax           (AssignmentOperator (..),
                                               VarDeclaration (..))
 import           Language.C.Type             (CType (..), IntegerRank (..),
                                               Signedness (..), getCommonType,
-                                              isIntegerType, isNumberType)
+                                              isIntegerType, isNumberType,
+                                              isPointerType, isScalarType)
 import           Parser.Phase                (ParsedDeclaration (parsedDeclarationType),
                                               ParsedNode)
 import           Semantic.ConstantEvaluation (evaluateConstant)
@@ -63,11 +65,13 @@ convertTo :: CType -> Exp TypeChecked -> TypeChecker (Exp TypeChecked)
 convertTo targetType expr = do
   if getExpressionType expr == targetType
     then pure expr
-    else pure $
+    else if canImplicitlyConvert targetType expr
+    then pure $
       Cast
         (Typed (typedPrevious (typedExpressionAnnotation expr)) targetType RValue)
         targetType
         expr
+    else throwError (semanticError (typedExpressionAnnotation expr) IncompatibleTypes)
 
 typeCheck :: Program ControlFlowResolved -> Either SemanticError (TypeCheckResult TypeChecked)
 typeCheck program = runExcept $ do
@@ -150,7 +154,7 @@ checkFileVariable (VarDeclaration annotation name initialiser storage) = do
   initialiser' <- traverse (checkInitializer declared) initialiser
 
   newInitial <- case initialiser' of
-    Just expr -> Initial <$> constantOrError expr
+    Just expr -> staticInitialOrError declared expr
     Nothing
       | storage == Just Extern -> pure NoInitializer
       | otherwise              -> pure Tentative
@@ -193,15 +197,13 @@ checkLocalVariable (VarDeclaration annotation name initialiser storage) = do
       initialiser' <- traverse (checkInitializer declared) initialiser
       initialiser'' <- case initialiser' of
         Nothing ->
-          maybe
-            (throwError $ semanticError annotation IncompatibleTypes)
-            pure
-            (zeroConstant declared)
+          pure . Initial $
+            fromMaybe (IntegerConstant (CInt 0)) (zeroConstant declared)
         Just expr ->
-          constantOrError expr
+          staticInitialOrError declared expr
 
       addSymbol name $
-        Symbol declared (StaticAttrs (Initial initialiser'') False)
+        Symbol declared (StaticAttrs initialiser'' False)
 
       pure initialiser'
 
@@ -213,8 +215,13 @@ checkLocalVariable (VarDeclaration annotation name initialiser storage) = do
 mergeInitial :: HasSourceSpan annotation => annotation -> InitialValue -> InitialValue -> TypeChecker InitialValue
 mergeInitial annotation old new = case (old, new) of
   (Initial _, Initial _) -> throwError (semanticError annotation IncompatibleTypes)
+  (InitialPointer _, InitialPointer _) -> throwError (semanticError annotation IncompatibleTypes)
+  (Initial _, InitialPointer _) -> throwError (semanticError annotation IncompatibleTypes)
+  (InitialPointer _, Initial _) -> throwError (semanticError annotation IncompatibleTypes)
   (Initial _, _) -> pure old
+  (InitialPointer _, _) -> pure old
   (_, Initial _) -> pure new
+  (_, InitialPointer _) -> pure new
   (Tentative, _) -> pure Tentative
   (_, Tentative) -> pure Tentative
   (NoInitializer, NoInitializer) -> pure NoInitializer
@@ -223,13 +230,25 @@ constantOrError :: Exp TypeChecked -> TypeChecker Constant
 constantOrError expression =
   either throwError pure (evaluateConstant expression)
 
+staticInitialOrError :: CType -> Exp TypeChecked -> TypeChecker InitialValue
+staticInitialOrError declared expression
+  | isPointerType declared && isNullPointerValue expression =
+      pure (Initial (IntegerConstant (CInt 0)))
+  | isPointerType declared
+  , Unary _ AddressOf (Var _ name) <- expression = do
+      symbol <- lookupSymbolAt (typedExpressionAnnotation expression) name
+      case symbolAttrs symbol of
+        StaticAttrs {} -> pure (InitialPointer name)
+        _ -> throwError (semanticError (typedExpressionAnnotation expression) NotConstantExpression)
+  | otherwise = Initial <$> constantOrError expression
+
 addSymbol :: Identifier -> Symbol -> TypeChecker ()
 addSymbol name symbol = do
   symbols <- gets typeCheckerSymbolTable
   modify' $ \state ->
     state {typeCheckerSymbolTable = Map.insert name symbol symbols}
 
-lookupSymbolAt :: ParsedNode -> Identifier -> TypeChecker Symbol
+lookupSymbolAt :: HasSourceSpan annotation => annotation -> Identifier -> TypeChecker Symbol
 lookupSymbolAt annotation name = do
   symbols <- gets typeCheckerSymbolTable
   maybe (throwError (semanticError annotation (MissingSymbol name))) pure (Map.lookup name symbols)
@@ -293,8 +312,10 @@ checkExpression expression = case expression of
     pure $ Constant annotation' value
 
   Cast annotation typ expr -> do
+    expr' <- checkExpression expr
+    unlessExplicitCast annotation typ expr'
     let annotation' = Typed annotation typ RValue
-    Cast annotation' typ <$> checkExpression expr
+    pure (Cast annotation' typ expr')
 
   Var annotation name -> do
     Symbol typ _ <- lookupSymbolAt annotation name
@@ -313,6 +334,14 @@ checkExpression expression = case expression of
     pure $ Unary (Typed annotation typ RValue) Complement operand'
   Unary annotation Not operand ->
     Unary (Typed annotation (IntegerType IntRank Signed) RValue) Not <$> checkScalar operand
+  Unary annotation AddressOf operand -> do
+    operand' <- checkLValue operand
+    pure $ Unary (Typed annotation (PointerType (getExpressionType operand')) RValue) AddressOf operand'
+  Unary annotation Dereference operand -> do
+    operand' <- checkExpression operand
+    case getExpressionType operand' of
+      PointerType typ -> pure $ Unary (Typed annotation typ LValue) Dereference operand'
+      _ -> throwError (semanticError annotation IncompatibleTypes)
   Unary annotation (UnaryAssignmentOperator op) operand -> do
     operand' <- checkLValue operand >>= assertNumber
     let typ = getExpressionType operand'
@@ -339,6 +368,10 @@ checkExpression expression = case expression of
           exp2' <- checkScalar exp2
           pure $ Binary (Typed annotation (IntegerType IntRank Signed) RValue)
             operator exp1' exp2'
+      | operator `elem` [EqualsTo, NotEqualsTo] -> do
+          exp1' <- checkExpression exp1
+          exp2' <- checkExpression exp2
+          comparisonTypedExp exp1' exp2'
       | otherwise -> do
           exp1' <- checkNumber exp1
           exp2' <- checkNumber exp2
@@ -363,15 +396,29 @@ checkExpression expression = case expression of
 
         pure $ Binary annotation' operator exp1'' exp2''
 
+      comparisonTypedExp exp1' exp2'
+        | isNumberType typ1 && isNumberType typ2 = commonTypedExp (Just intType) exp1' exp2'
+        | typ1 == typ2 && isPointerType typ1 =
+            pure (Binary (Typed annotation intType RValue) operator exp1' exp2')
+        | isPointerType typ1 && isNullPointerConstant exp2' =
+            Binary (Typed annotation intType RValue) operator exp1' <$> convertTo typ1 exp2'
+        | isNullPointerConstant exp1' && isPointerType typ2 =
+            flip (Binary (Typed annotation intType RValue) operator) exp2' <$> convertTo typ2 exp1'
+        | otherwise = throwError (semanticError annotation IncompatibleTypes)
+        where
+          typ1 = getExpressionType exp1'
+          typ2 = getExpressionType exp2'
+          intType = IntegerType IntRank Signed
+
   Assignment annotation left operator right -> do
-    left' <- checkLValue left >>= assertNumber
+    left' <- checkLValue left
     right' <- checkExpression right
 
     let leftType = getExpressionType left'
 
     (operationType, right'') <- case operator of
       Assign -> do
-        right'' <- assertNumber right' >>= convertTo leftType
+        right'' <- convertTo leftType right'
         pure (leftType, right'')
 
       AddAssign -> arithmeticAssignment left' right'
@@ -400,6 +447,7 @@ checkExpression expression = case expression of
             Nothing  -> throwError $ semanticError annotation IncompatibleTypes
 
       arithmeticAssignment lhs rhs = do
+        void $ assertNumber lhs
         void $ assertNumber rhs
         operationType <- commonType lhs rhs
         rhs' <- convertTo operationType rhs
@@ -421,7 +469,7 @@ checkExpression expression = case expression of
     condition' <- checkScalar condition
     consequent' <- checkExpression consequent
     alternative' <- checkExpression alternative
-    case getCommonType (getExpressionType consequent') (getExpressionType alternative') of
+    case conditionalType consequent' alternative' of
       Nothing -> throwError (semanticError  annotation  IncompatibleTypes)
       Just typ -> do
         consequent'' <- convertTo typ consequent'
@@ -442,7 +490,7 @@ checkScalar expr = checkExpression expr >>= assertScalar
 
 -- Accept pointers in the future
 assertScalar :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
-assertScalar = assertType isNumberType
+assertScalar = assertType isScalarType
 
 checkNumber :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
 checkNumber expr = checkExpression expr >>= assertNumber
@@ -482,6 +530,47 @@ expressionCategory expression = typedValueCategory (typedExpressionAnnotation ex
 checkInitializer :: CType -> Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
 checkInitializer declared expression =
   checkExpression expression >>= convertTo declared
+
+canImplicitlyConvert :: CType -> Exp TypeChecked -> Bool
+canImplicitlyConvert target expr
+  | isNumberType target && isNumberType source = True
+  | isPointerType target && isNullPointerConstant expr = True
+  | otherwise = False
+  where
+    source = getExpressionType expr
+
+unlessExplicitCast :: ParsedNode -> CType -> Exp TypeChecked -> TypeChecker ()
+unlessExplicitCast annotation target expr
+  | isNumberType target && isNumberType source = pure ()
+  | isPointerType target && isPointerType source = pure ()
+  | isPointerType target && isIntegerType source = pure ()
+  | isIntegerType target && isPointerType source = pure ()
+  | otherwise = throwError (semanticError annotation IncompatibleTypes)
+  where
+    source = getExpressionType expr
+
+isNullPointerConstant :: Exp TypeChecked -> Bool
+isNullPointerConstant expression
+  | not (isIntegerType (getExpressionType expression)) = False
+  | otherwise = case evaluateConstant expression of
+      Right (IntegerConstant value) -> constantInteger value == 0
+      _                             -> False
+
+isNullPointerValue :: Exp TypeChecked -> Bool
+isNullPointerValue (Cast _ PointerType {} expression) = isNullPointerConstant expression
+isNullPointerValue expression = isNullPointerConstant expression
+
+conditionalType :: Exp TypeChecked -> Exp TypeChecked -> Maybe CType
+conditionalType consequent alternative
+  | isNumberType consequentType && isNumberType alternativeType =
+      getCommonType consequentType alternativeType
+  | consequentType == alternativeType && isPointerType consequentType = Just consequentType
+  | isPointerType consequentType && isNullPointerConstant alternative = Just consequentType
+  | isNullPointerConstant consequent && isPointerType alternativeType = Just alternativeType
+  | otherwise = Nothing
+  where
+    consequentType = getExpressionType consequent
+    alternativeType = getExpressionType alternative
 
 withCurrentFunction :: Identifier -> CType -> TypeChecker a -> TypeChecker a
 withCurrentFunction name returnType action = do

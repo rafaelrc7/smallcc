@@ -26,7 +26,7 @@ import           Data.Int            (Int32, Int64)
 import qualified Data.Text           as T
 import           Data.Word           (Word32, Word64)
 import           GHC.Float           (castDoubleToWord64)
-import           Language.C.Type     (CType (FloatingType, FunctionType, IntegerType),
+import           Language.C.Type     (CType (FloatingType, FunctionType, IntegerType, PointerType),
                                       FloatingRank (DoubleRank),
                                       IntegerRank (..), Signedness (..))
 import           Pretty              (PrettyPrinter (..))
@@ -100,11 +100,13 @@ floatingConstant DoubleRank = FloatingConstant . CDouble
 zeroConstant :: CType -> Maybe Constant
 zeroConstant (IntegerType rank signedness) = Just $ integerConstant rank signedness 0
 zeroConstant (FloatingType rank) = Just $ floatingConstant rank 0
+zeroConstant PointerType {} = Nothing
 zeroConstant (FunctionType _ _) = Nothing
 
 oneConstant :: CType -> Maybe Constant
 oneConstant (IntegerType rank signedness) = Just $ integerConstant rank signedness 1
 oneConstant (FloatingType rank) = Just $ floatingConstant rank 1
+oneConstant PointerType {} = Nothing
 oneConstant (FunctionType _ _) = Nothing
 
 instance PrettyPrinter Constant where

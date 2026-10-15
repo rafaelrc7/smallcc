@@ -39,7 +39,7 @@ instance HasSourceSpan annotation => HasSourceSpan (Typed annotation) where
   getSourceSpan = getSourceSpan . typedPrevious
 
 data TypedAssignment annotation = TypedAssignment
-  { typedAssignmentPrevious :: Typed annotation,
+  { typedAssignmentPrevious      :: Typed annotation,
     typedAssignmentOperationType :: CType
   }
   deriving (Show, Eq, Ord)

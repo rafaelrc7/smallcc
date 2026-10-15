@@ -3,7 +3,6 @@
 
 module Parser.Expression
   ( parseExpression,
-    parseIdentifier,
   )
 where
 
@@ -15,27 +14,27 @@ import           Data.Maybe           (fromMaybe)
 import           Data.Word            (Word32, Word64)
 import           Language.C.Constant  (CFloatingConstant (..),
                                        CIntegerConstant (..), Constant (..))
-import           Language.C.Name      (Identifier)
 import           Language.C.Source    (SourceSpan (..))
 import           Language.C.Syntax    (AssignmentOperator (..),
                                        Associativity (LeftAssociative, RightAssociative),
                                        BinaryOperator (..), Exp (..),
                                        Precedence (Precedence),
                                        UnaryAssignmentOperator (PostDecrement, PostIncrement, PreDecrement, PreIncrement),
-                                       UnaryOperator (Complement, Negate, Not, UnaryAssignmentOperator),
+                                       UnaryOperator (AddressOf, Complement, Dereference, Negate, Not, UnaryAssignmentOperator),
                                        precedence)
 import qualified Language.C.Type      as C
 import           Lexer.Token          (Token (..), TokenType, tokenSpan,
                                        tokenType)
 import qualified Lexer.Token          as Token
 import           Numeric.Natural      (Natural)
-import           Parser.Core          (Parser, consumeToken, expect, peekToken,
-                                       peekTokens, withSpan)
+import           Parser.Core          (Parser, consumeToken, expect,
+                                       parseIdentifier, peekToken, peekTokens,
+                                       withSpan)
+import           Parser.Declarator    (parseTypeName)
 import           Parser.Error         (ParserErrorKind (IntegerConstantOutOfRange),
                                        parserDiagnostic, unexpectedEOF,
                                        unexpectedToken)
 import           Parser.Phase         (ParsedNode (..), ParserPhase)
-import           Parser.Specifier     (parseTypeSpecifiers)
 
 parseExpression :: Parser (Exp ParserPhase)
 parseExpression = parseAssignmentExpression
@@ -91,6 +90,8 @@ parseUnaryExpression = peekToken >>= \case
     Token.Minus      -> prefix Negate parseCastExpression
     Token.Complement -> prefix Complement parseCastExpression
     Token.Not        -> prefix Not parseCastExpression
+    Token.BitAnd     -> prefix AddressOf parseCastExpression
+    Token.Asterisk   -> prefix Dereference parseCastExpression
     _                -> parsePostfixExpression
   Nothing -> parsePostfixExpression
   where
@@ -112,7 +113,7 @@ parseCastExpression = peekTokens >>= \case
           ] -> do
             ((typ, operand), span') <- withSpan $ do
               _ <- expect Token.OpenParens
-              (typ, _) <- parseTypeSpecifiers
+              typ <- parseTypeName
               _ <- expect Token.CloseParens
               operand <- parseCastExpression
               pure (typ, operand)
@@ -212,12 +213,6 @@ classifyIntegerConstant value (Token.IntegerConstantSuffix signedness rank) =
     fitsUInt  = value <= toInteger (maxBound :: Word32)
     fitsLong  = value <= toInteger (maxBound :: Int64)
     fitsULong = value <= toInteger (maxBound :: Word64)
-
-parseIdentifier :: Parser Identifier
-parseIdentifier = peekToken >>= \case
-  Just (Token (Token.Identifier name) _ _) -> consumeToken $> name
-  Just token -> throwError (unexpectedToken "<identifier>" token)
-  Nothing -> throwError (unexpectedEOF "<identifier>")
 
 peekBinaryOperator :: Parser (Maybe BinaryOperator)
 peekBinaryOperator = fmap (>>= binaryOperatorFor . tokenType) peekToken

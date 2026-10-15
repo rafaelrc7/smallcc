@@ -79,17 +79,18 @@ library
   -- Modules included in this library but not exported.
   other-modules:
     Assembly.Allocate
-    Assembly.Error
     Assembly.Emit
+    Assembly.Error
     Assembly.Fixup
-    Assembly.Generator
     Assembly.Generate
+    Assembly.Generator
     Assembly.IR
     Assembly.Symbol
     Lexer.Error
     Lexer.Scanner
     Lexer.Token
     Parser.Core
+    Parser.Declarator
     Parser.Error
     Parser.Expression
     Parser.Grammar

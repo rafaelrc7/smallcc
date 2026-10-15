@@ -19,6 +19,7 @@ data Width
 data ObjectType
   = IntegerObject IntegerFormat
   | FloatingObject FloatingFormat
+  | PointerObject
   deriving (Show, Eq, Ord)
 
 data IntegerFormat
@@ -43,14 +44,20 @@ newtype Program = Program [TopLevel]
 
 data TopLevel
   = Function Identifier Bool [Instruction]
-  | StaticVariable Identifier Bool Alignment Constant
+  | StaticVariable Identifier Bool Alignment StaticInitializer
   | StaticConstant Identifier Alignment Constant
+  deriving (Show)
+
+data StaticInitializer
+  = StaticValue Constant
+  | StaticAddress (Maybe Identifier)
   deriving (Show)
 
 data Instruction where
   Mov :: OperandFormat operand -> Operand operand -> Operand operand -> Instruction
   Movsx :: IntegerOperand -> IntegerOperand -> Instruction
   MovZeroExtend :: IntegerOperand -> IntegerOperand -> Instruction
+  Lea :: MemoryOperand -> IntegerOperand -> Instruction
   Cvttsd2si :: Width -> FloatingOperand -> IntegerOperand -> Instruction
   Cvtsi2sd :: Width -> IntegerOperand -> FloatingOperand -> Instruction
   FloatCmp :: FloatingOperand -> FloatingOperand -> Instruction
@@ -121,6 +128,7 @@ data MemoryOperand
   | Stack StackOffset
   | Data Identifier
   | LocalData Identifier
+  | Indirect GPRegister
   deriving (Show, Eq)
 
 newtype StackOffset = StackOffset {getStackOffset :: Int}
@@ -160,10 +168,11 @@ data XMMRegister
   deriving (Show, Eq, Ord, Enum, Bounded)
 
 isMemoryOperand :: Operand operand -> Bool
-isMemoryOperand (Memory Stack {}) = True
-isMemoryOperand (Memory Data {})  = True
+isMemoryOperand (Memory Stack {})     = True
+isMemoryOperand (Memory Data {})      = True
 isMemoryOperand (Memory LocalData {}) = True
-isMemoryOperand _                 = False
+isMemoryOperand (Memory Indirect {})  = True
+isMemoryOperand _                     = False
 
 isImmediateOperand :: IntegerOperand -> Bool
 isImmediateOperand (Imm _) = True
@@ -180,6 +189,7 @@ integerFormatSignedness (Int64 signedness) = signedness
 objectTypeSize :: ObjectType -> Int
 objectTypeSize (IntegerObject format) = widthBytes (integerFormatWidth format)
 objectTypeSize (FloatingObject DoubleFormat) = 8
+objectTypeSize PointerObject = 8
 
 objectTypeAlignment :: ObjectType -> Alignment
 objectTypeAlignment = Alignment . objectTypeSize
@@ -187,6 +197,7 @@ objectTypeAlignment = Alignment . objectTypeSize
 objectTypeRegisterClass :: ObjectType -> RegisterClass
 objectTypeRegisterClass IntegerObject {}  = GeneralPurpose
 objectTypeRegisterClass FloatingObject {} = XMMRegisters
+objectTypeRegisterClass PointerObject     = GeneralPurpose
 
 widthBytes :: Width -> Int
 widthBytes Byte     = 1

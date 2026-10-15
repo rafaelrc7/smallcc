@@ -5,14 +5,14 @@ module Assembly.Fixup (fixup) where
 import           Assembly.Allocate (AllocatedTopLevel (..))
 import           Assembly.IR       (BinaryOperator (LogicalShiftLeft, LogicalShiftRight, Mult, ShiftLeft, ShiftRight, Sub, XorFloat),
                                     FloatingFormat (DoubleFormat),
-                                    Instruction (Binary, Cmp, Cvtsi2sd, Cvttsd2si, Div, FloatCmp, Idiv, Mov, MovZeroExtend, Movsx, Push, PushFloat),
-                                    Operand (Imm, Reg, XMM),
-                                    OperandFormat (FloatingFormat, IntegerFormat), Program (..),
                                     GPRegister (CX, R10, R11, SP),
+                                    Instruction (Binary, Cmp, Cvtsi2sd, Cvttsd2si, Div, FloatCmp, Idiv, Lea, Mov, MovZeroExtend, Movsx, Push, PushFloat),
+                                    Operand (Imm, Reg, XMM),
+                                    OperandFormat (FloatingFormat, IntegerFormat),
+                                    Program (..),
                                     TopLevel (Function, StaticConstant, StaticVariable),
                                     Width (Byte, Longword, Quadword),
-                                    XMMRegister (XMM14, XMM15),
-                                    isMemoryOperand)
+                                    XMMRegister (XMM14, XMM15), isMemoryOperand)
 import           Data.Int          (Int32)
 
 fixup :: [AllocatedTopLevel] -> Program
@@ -29,6 +29,13 @@ fixup = Program . map fixTopLevel
 
 fixInstruction :: Instruction -> [Instruction]
 fixInstruction instruction = case instruction of
+  Lea source destination
+    | isMemoryOperand destination ->
+        rewrite
+          [ Lea source (Reg R10)
+          , Mov (IntegerFormat Quadword) (Reg R10) destination
+          ]
+
   -- Keep only the low 32 bits for a 32-bit immediate move.
   Mov (IntegerFormat Longword) (Imm value) destination
     | not (fitsSigned32 value) ->

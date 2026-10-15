@@ -7,12 +7,12 @@ module Assembly.Error
   )
 where
 
-import           Assembly.IR       (ObjectType)
-import           Data.Text         (Text)
-import qualified Data.Text         as Text
-import           Error             (Error (..))
-import           Pretty            (PrettyPrinter (..))
-import           Tacky.Symbol      (ValueName)
+import           Assembly.IR  (ObjectType)
+import           Data.Text    (Text)
+import qualified Data.Text    as Text
+import           Error        (Error (..))
+import           Pretty       (PrettyPrinter (..))
+import           Tacky.Symbol (ValueName)
 
 data AssemblyErrorKind
   = MissingBackendSymbol ValueName

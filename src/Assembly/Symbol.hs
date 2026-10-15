@@ -4,7 +4,7 @@ import           Assembly.IR     (FloatingFormat (DoubleFormat),
                                   IntegerFormat (Int32, Int64), ObjectType (..))
 import           Data.Map        (Map)
 import qualified Data.Map        as M
-import           Language.C.Type (CType (FloatingType, FunctionType, IntegerType),
+import           Language.C.Type (CType (FloatingType, FunctionType, IntegerType, PointerType),
                                   FloatingRank (DoubleRank),
                                   IntegerRank (IntRank, LongRank))
 import qualified Tacky.Symbol    as T
@@ -67,4 +67,6 @@ objectTypeFromCType (IntegerType rank signedness) =
     LongRank -> Int64 signedness
 objectTypeFromCType (FloatingType DoubleRank) =
   Just (FloatingObject DoubleFormat)
+objectTypeFromCType PointerType {} =
+  Just PointerObject
 objectTypeFromCType FunctionType {} = Nothing

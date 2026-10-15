@@ -8,16 +8,17 @@ module Assembly.Emit (emit) where
 
 import           Assembly.IR                 (Alignment (Alignment, getAlignment),
                                               BinaryOperator (..),
-                                              Conditional (..), GPRegister (..),
-                                              Instruction (..),
+                                              Conditional (..), FloatingOperand,
+                                              GPRegister (..), Instruction (..),
                                               IntegerBinaryOperator,
-                                              FloatingOperand, IntegerOperand,
+                                              IntegerOperand,
                                               MemoryOperand (..),
                                               Operand (Imm, Memory, Reg, XMM),
                                               OperandClass (FloatingOperands),
                                               OperandFormat (FloatingFormat, IntegerFormat),
                                               Program (..),
                                               StackOffset (getStackOffset),
+                                              StaticInitializer (..),
                                               TopLevel (..), UnaryOperator (..),
                                               Width (..), XMMRegister (..))
 import           Control.Monad               (when)
@@ -58,19 +59,22 @@ emitTopLevel (StaticVariable name global alignment constant) = do
     alignmentDirective = ".balign " <> number (getAlignment alignment) <> "\n"
     name' = identifierText name <> ": "
     (sectionDirective, initDirective) = case constant of
-      IntegerConstant (CInt 0)   -> (".bss\n", ".zero 4\n")
-      IntegerConstant (CUInt 0)  -> (".bss\n", ".zero 4\n")
-      IntegerConstant (CLong 0)  -> (".bss\n", ".zero 8\n")
-      IntegerConstant (CULong 0) -> (".bss\n", ".zero 8\n")
-      IntegerConstant (CInt v)   -> (".data\n", ".long " <> number v <> "\n")
-      IntegerConstant (CUInt v)  -> (".data\n", ".long " <> number v <> "\n")
-      IntegerConstant (CLong v)  -> (".data\n", ".quad " <> number v <> "\n")
-      IntegerConstant (CULong v) -> (".data\n", ".quad " <> number v <> "\n")
-      FloatingConstant floating ->
-        let bits = CC.floatingConstantBits floating
-        in if bits == 0
-          then (".bss\n", ".zero 8\n")
-          else (".data\n", ".quad " <> number bits <> "\n")
+      StaticAddress Nothing -> (".bss\n", ".zero 8\n")
+      StaticAddress (Just target) -> (".data\n", ".quad " <> identifierText target <> "\n")
+      StaticValue value -> case value of
+        IntegerConstant (CInt 0)   -> (".bss\n", ".zero 4\n")
+        IntegerConstant (CUInt 0)  -> (".bss\n", ".zero 4\n")
+        IntegerConstant (CLong 0)  -> (".bss\n", ".zero 8\n")
+        IntegerConstant (CULong 0) -> (".bss\n", ".zero 8\n")
+        IntegerConstant (CInt v)   -> (".data\n", ".long " <> number v <> "\n")
+        IntegerConstant (CUInt v)  -> (".data\n", ".long " <> number v <> "\n")
+        IntegerConstant (CLong v)  -> (".data\n", ".quad " <> number v <> "\n")
+        IntegerConstant (CULong v) -> (".data\n", ".quad " <> number v <> "\n")
+        FloatingConstant floating ->
+          let bits = CC.floatingConstantBits floating
+          in if bits == 0
+            then (".bss\n", ".zero 8\n")
+            else (".data\n", ".quad " <> number bits <> "\n")
 emitTopLevel (StaticConstant label alignment (CC.FloatingConstant constant)) =
   tell (".section .rodata\n" <> alignmentDirective <> ".L" <> identifierText label <> ":\n.quad " <> number (CC.floatingConstantBits constant) <> "\n")
   where
@@ -86,6 +90,8 @@ emitInstruction instruction = case instruction of
     operationFloat "movsd" source destination
   Movsx src dst ->
     tell "movslq " >> emitIntegerOperand Longword src >> tell ", " >> emitIntegerOperand Quadword dst
+  Lea source destination ->
+    tell "leaq " >> emitMemoryOperand source >> tell ", " >> emitIntegerOperand Quadword destination
   Unary width operator operand ->
     tell (unaryMnemonic operator <> suffix width <> " ") >> emitIntegerOperand width operand
   Binary (IntegerFormat width) operator left right
@@ -163,10 +169,11 @@ emitFloatingOperand operand = case operand of
 
 emitMemoryOperand :: MemoryOperand -> Emitter ()
 emitMemoryOperand memory = case memory of
-  Stack offset -> tell (number (getStackOffset offset) <> "(%rbp)")
-  Data name    -> tell (identifierText name <> "(%rip)")
-  LocalData name -> tell (".L" <> identifierText name <> "(%rip)")
-  Pseudo _     -> error "pseudo register reached assembly emission"
+  Stack offset      -> tell (number (getStackOffset offset) <> "(%rbp)")
+  Data name         -> tell (identifierText name <> "(%rip)")
+  LocalData name    -> tell (".L" <> identifierText name <> "(%rip)")
+  Indirect register -> tell ("(" <> registerName Quadword register <> ")")
+  Pseudo _          -> error "pseudo register reached assembly emission"
 
 suffix :: Width -> Text
 suffix Byte     = "b"

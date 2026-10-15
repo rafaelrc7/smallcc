@@ -17,8 +17,13 @@ data TopLevel
   | StaticVariable
       { staticVarName     :: Identifier,
         staticVarIsGlobal :: Bool,
-        staticVarInit     :: Constant
+        staticVarInit     :: Initializer
       }
+  deriving (Show)
+
+data Initializer
+  = ConstantInitializer Constant
+  | PointerInitializer (Maybe Identifier)
   deriving (Show)
 
 data Instruction
@@ -34,6 +39,9 @@ data Instruction
   | SignExtend Value Value
   | Truncate Value Value
   | ZeroExtend Value Value
+  | GetAddress Value Value
+  | Load Value Value
+  | Store Value Value
   | DoubleToInt Value Value
   | DoubleToUInt Value Value
   | IntToDouble Value Value

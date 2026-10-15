@@ -18,7 +18,7 @@ import           Language.C.Name            (Identifier, LabelName (..),
                                              TemporaryId (..), UniqueId (..),
                                              identifierText)
 import qualified Language.C.Syntax          as C
-import           Language.C.Type            (CType (FloatingType, FunctionType, IntegerType),
+import           Language.C.Type            (CType (FloatingType, FunctionType, IntegerType, PointerType),
                                              FloatingRank (..),
                                              IntegerRank (..), Signedness (..))
 import           Numeric.Natural            (Natural)
@@ -61,18 +61,24 @@ lowerProgram semanticSymbols (C.Program declarations) =
 lowerFunction :: LowerablePhase p => SymbolTable -> C.FunctionDeclaration p -> Maybe (TopLevel, LowerState)
 lowerFunction _ (C.FunctionDeclaration _ _ _ Nothing _) = Nothing
 lowerFunction table (C.FunctionDeclaration annotation name parameters (Just body) _) =
-  Just (Function name global parameters (instructions state ++ [Return defaultReturn]), state)
+  Just (Function name global parameters (instructions state), state)
   where
     initial = LowerState name 1 1 table []
-    state = execState (lowerBlock body) initial
+    state = execState (lowerBlock body >> lowerDefaultReturn annotation) initial
     global = case Map.lookup (NamedValue name) table of
       Just (Symbol _ (FunctionAttributes _ value)) -> value
       _                                            -> False
-    defaultReturn = case getType annotation of
-      FunctionType _ returnType -> case CC.zeroConstant returnType of
-        Just value -> Constant value
-        Nothing -> error "TACKY invariant violated: function return type has no zero value"
-      _ -> error "TACKY invariant violated: function declaration has a non-function type"
+
+lowerDefaultReturn :: HasType annotation => annotation -> Lower ()
+lowerDefaultReturn annotation = case getType annotation of
+  FunctionType _ returnType -> do
+    value <- case CC.zeroConstant returnType of
+      Just constant -> pure (Constant constant)
+      Nothing | PointerType {} <- returnType ->
+        convertValue returnType (Constant (CC.integerConstant IntRank Signed 0))
+      Nothing -> error "TACKY invariant violated: function return type has no zero value"
+    emit (Return value)
+  _ -> error "TACKY invariant violated: function declaration has a non-function type"
 
 convertSymbols :: Semantic.SymbolTable -> SymbolTable
 convertSymbols = Map.fromList . map convert . Map.toList
@@ -85,21 +91,31 @@ convertSymbols = Map.fromList . map convert . Map.toList
         Semantic.LocalAttrs -> LocalAttributes))
 
     convertInitial :: Semantic.InitialValue -> InitialValue
-    convertInitial (Semantic.Initial value) = Initial value
-    convertInitial Semantic.Tentative       = Tentative
-    convertInitial Semantic.NoInitializer   = NoInitializer
+    convertInitial (Semantic.Initial value)       = Initial value
+    convertInitial (Semantic.InitialPointer name) = InitialPointer name
+    convertInitial Semantic.Tentative             = Tentative
+    convertInitial Semantic.NoInitializer         = NoInitializer
 
 lowerStaticVariables :: SymbolTable -> [TopLevel]
 lowerStaticVariables = mapMaybe lower . Map.toList
   where
     lower :: (ValueName, Symbol) -> Maybe TopLevel
     lower (NamedValue name, Symbol typ (StaticAttributes initial global)) = case initial of
-      Initial value ->
-        Just $ StaticVariable name global value
+      Initial value
+        | PointerType {} <- typ -> case value of
+            CC.IntegerConstant integer
+              | CC.constantInteger integer == 0 ->
+                  Just $ StaticVariable name global (PointerInitializer Nothing)
+            _ -> error "TACKY invariant violated: invalid pointer initializer"
+        | otherwise ->
+            Just $ StaticVariable name global (ConstantInitializer value)
+      InitialPointer target ->
+        Just $ StaticVariable name global (PointerInitializer (Just target))
       Tentative     ->
         Just . StaticVariable name global $ case typ of
-          (IntegerType rank signedness) -> CC.integerConstant rank signedness 0
-          (FloatingType rank)           -> CC.floatingConstant rank 0.0
+          (IntegerType rank signedness) -> ConstantInitializer (CC.integerConstant rank signedness 0)
+          (FloatingType rank)           -> ConstantInitializer (CC.floatingConstant rank 0.0)
+          PointerType {}                -> PointerInitializer Nothing
           (FunctionType _ _)            -> error "FunctionType can't be a static initializer"
       NoInitializer ->
         Nothing
@@ -247,6 +263,18 @@ lowerExpression expression = case expression of
   C.Constant _ value -> pure (Constant value)
   C.Cast _ targetType expr -> lowerExpression expr >>= convertValue targetType
   C.Var _ name -> pure (Variable (NamedValue name))
+  C.Unary annotation C.AddressOf operand -> case operand of
+    C.Unary _ C.Dereference pointer -> lowerExpression pointer
+    _ -> do
+      source <- lowerLValue operand
+      destination <- newTemporary (getType annotation)
+      case source of
+        Direct value -> emit (GetAddress value destination)
+        Indirect _ -> error "TACKY invariant violated: addressable expression has no direct location"
+      pure destination
+  C.Unary annotation C.Dereference operand -> do
+    source <- lowerLValue (C.Unary annotation C.Dereference operand)
+    loadLValue (getType annotation) source
   C.Conditional annotation condition consequent alternative -> do
     conditionValue <- lowerExpression condition
     result <- newTemporary (getType annotation)
@@ -269,25 +297,47 @@ lowerExpression expression = case expression of
   C.Binary _ C.Or left right -> lowerOr left right
   C.Binary annotation operator left right -> lowerBinary (getType annotation) (binaryOperator operator) left right
   C.Assignment _ left C.Assign right -> do
-    destination <- lowerExpression left
     source <- lowerExpression right
-    emit (Copy source destination)
-    pure destination
+    destination <- lowerLValue left
+    storeLValue destination source
+    pure source
   C.Assignment annotation left operator right -> do
-    destination <- lowerExpression left
+    destination <- lowerLValue left
+    destinationValue <- loadLValue (getType annotation) destination
     source <- lowerExpression right
     let operationType = getOperationType annotation
-    operationLeft <- convertValue operationType destination
+    operationLeft <- convertValue operationType destinationValue
     temporary <- newTemporary operationType
     emit (Binary (assignmentOperator operator) operationLeft source temporary)
     result <- convertValue (getType annotation) temporary
-    emit (Copy result destination)
-    pure destination
+    storeLValue destination result
+    pure result
   C.FunctionCall annotation name arguments -> do
     values <- mapM lowerExpression arguments
     result <- newTemporary (getType annotation)
     emit (FunCall name values result)
     pure result
+
+data LoweredLValue
+  = Direct Value
+  | Indirect Value
+
+lowerLValue :: LowerablePhase p => C.Exp p -> Lower LoweredLValue
+lowerLValue expression = case expression of
+  C.Var _ name -> pure (Direct (Variable (NamedValue name)))
+  C.Unary _ C.Dereference pointer -> Indirect <$> lowerExpression pointer
+  _ -> error "TACKY invariant violated: non-lvalue reached lowering"
+
+loadLValue :: CType -> LoweredLValue -> Lower Value
+loadLValue _ (Direct value) = pure value
+loadLValue typ (Indirect pointer) = do
+  destination <- newTemporary typ
+  emit (Load pointer destination)
+  pure destination
+
+storeLValue :: LoweredLValue -> Value -> Lower ()
+storeLValue (Direct destination) source = emit (Copy source destination)
+storeLValue (Indirect pointer) source   = emit (Store source pointer)
 
 lowerUnary :: LowerablePhase p => CType -> UnaryOperator -> C.Exp p -> Lower Value
 lowerUnary typ operator operand = do
@@ -303,9 +353,11 @@ lowerPreAssignment typ operator operand = do
       (error "TACKY invariant violated: incremented value has no numeric type")
       (pure . Constant)
       (CC.oneConstant typ)
-  destination <- lowerExpression operand
-  emit (Binary operator destination one destination)
-  pure destination
+  destination <- lowerLValue operand
+  value <- loadLValue typ destination
+  emit (Binary operator value one value)
+  storeLValue destination value
+  pure value
 
 lowerPostAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
 lowerPostAssignment typ operator operand = do
@@ -314,9 +366,11 @@ lowerPostAssignment typ operator operand = do
       (error "TACKY invariant violated: incremented value has no numeric type")
       (pure . Constant)
       (CC.oneConstant typ)
-  destination <- lowerExpression operand
+  destination <- lowerLValue operand
+  value <- loadLValue typ destination
   temporary <- newTemporary typ
-  emitMany [Copy destination temporary, Binary operator destination one destination]
+  emitMany [Copy value temporary, Binary operator value one value]
+  storeLValue destination value
   pure temporary
 
 lowerBinary :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> C.Exp p -> Lower Value
@@ -396,6 +450,24 @@ convertValue targetType src = do
         (IntegerType _ Unsigned, IntegerType _ _) ->
           emit (ZeroExtend src dst)
 
+        -- Pointer to Pointer
+        (PointerType _, PointerType _) ->
+          emit (Copy src dst)
+
+        -- Integer to Pointer
+        (IntegerType IntRank Signed, PointerType _) ->
+          emit (SignExtend src dst)
+        (IntegerType IntRank Unsigned, PointerType _) ->
+          emit (ZeroExtend src dst)
+        (IntegerType LongRank _, PointerType _) ->
+          emit (Copy src dst)
+
+        -- Pointer to Integer
+        (PointerType _, IntegerType IntRank _) ->
+          emit (Truncate src dst)
+        (PointerType _, IntegerType LongRank _) ->
+          emit (Copy src dst)
+
         -- Floating to Floating
         (FloatingType DoubleRank, FloatingType DoubleRank) ->
           emit $ Copy src dst
@@ -416,5 +488,6 @@ convertValue targetType src = do
           error "Unsupported TACKY conversion"
         (_, FunctionType _ _) ->
           error "Unsupported TACKY conversion"
+        _ -> error "Unsupported TACKY conversion"
       pure dst
 

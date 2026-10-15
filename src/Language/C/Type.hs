@@ -12,6 +12,8 @@ module Language.C.Type
     isIntegerType,
     isFloatingType,
     isNumberType,
+    isPointerType,
+    isScalarType,
     getCommonType,
   )
 where
@@ -22,6 +24,7 @@ import           Pretty    (PrettyPrinter (..))
 data CType
   = IntegerType IntegerRank Signedness
   | FloatingType FloatingRank
+  | PointerType CType
   | FunctionType [CType] CType
   deriving (Show, Eq, Ord)
 
@@ -49,6 +52,7 @@ instance PrettyPrinter CType where
   pretty (IntegerType LongRank Signed)   = "long int"
   pretty (IntegerType LongRank Unsigned) = "unsigned long int"
   pretty (FloatingType DoubleRank)       = "double"
+  pretty (PointerType typ)               = pretty typ <> "*"
   pretty (FunctionType params ret) =
     pretty ret <> " ()" <> "(" <> T.intercalate ", " (map pretty params) <> ")"
 
@@ -56,11 +60,13 @@ typeSize :: CType -> Maybe TypeSize
 typeSize (IntegerType IntRank _)   = Just (TypeSize 4)
 typeSize (IntegerType LongRank _)  = Just (TypeSize 8)
 typeSize (FloatingType DoubleRank) = Just (TypeSize 8)
+typeSize PointerType {}            = Just (TypeSize 8)
 typeSize FunctionType {}           = Nothing
 
 typeSignedness :: CType -> Maybe Signedness
 typeSignedness (IntegerType _ signedness) = Just signedness
 typeSignedness (FloatingType _)           = Nothing
+typeSignedness PointerType {}             = Nothing
 typeSignedness FunctionType {}            = Nothing
 
 isIntegerType :: CType -> Bool
@@ -71,8 +77,15 @@ isFloatingType :: CType -> Bool
 isFloatingType (FloatingType _) = True
 isFloatingType _                = False
 
+isPointerType :: CType -> Bool
+isPointerType PointerType {} = True
+isPointerType _              = False
+
 isNumberType :: CType -> Bool
 isNumberType typ = isIntegerType typ || isFloatingType typ
+
+isScalarType :: CType -> Bool
+isScalarType typ = isNumberType typ || isPointerType typ
 
 getCommonType :: CType -> CType -> Maybe CType
 getCommonType typ1 typ2 | typ1 == typ2 =

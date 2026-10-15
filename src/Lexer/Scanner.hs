@@ -16,13 +16,13 @@ import           Data.Text            (Text)
 import qualified Data.Text            as T
 import qualified Data.Text.Lazy       as L
 import qualified Data.Text.Read       as T
-import           Text.Read            (readMaybe)
 import qualified Language.C.Name
 import           Language.C.Source    (SourcePosition (..))
 import qualified Language.C.Type      as C
 import           Lexer.Error          (LexerError (..), LexerErrorType (..))
 import           Lexer.Token          (IntegerConstantSuffix (..), Lexeme,
                                        Token (..), TokenType (..), scanKeyword)
+import           Text.Read            (readMaybe)
 
 type Buffer = L.Text
 

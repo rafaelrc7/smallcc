@@ -13,6 +13,7 @@ module Parser.Core
     peekToken,
     peekTokens,
     consumeToken,
+    parseIdentifier,
     withSpan,
     currentSpan,
   )
@@ -23,8 +24,10 @@ import           Control.Monad.Except       (Except, MonadError (..),
                                              handleError, runExcept)
 import           Control.Monad.State.Strict (MonadState (get, put), StateT,
                                              evalStateT, gets, modify')
+import           Language.C.Name            (Identifier)
 import           Language.C.Source          (SourceSpan (..), pointSpan)
 import           Lexer.Token                (Token (..), TokenType, tokenSpan)
+import qualified Lexer.Token                as LexerToken
 import           Parser.Error               (ParserError, expectedEOF,
                                              unexpectedEOF, unexpectedToken)
 import           Pretty                     (PrettyPrinter (pretty))
@@ -75,6 +78,12 @@ consumeToken = peekToken >>= \case
         parserLastSpan = Just (tokenSpan token)
       }
     pure token
+
+parseIdentifier :: Parser Identifier
+parseIdentifier = peekToken >>= \case
+  Just (Token (LexerToken.Identifier name) _ _) -> consumeToken >> pure name
+  Just token -> throwError (unexpectedToken "<identifier>" token)
+  Nothing -> throwError (unexpectedEOF "<identifier>")
 
 expect :: TokenType -> Parser Token
 expect expected = peekToken >>= \case

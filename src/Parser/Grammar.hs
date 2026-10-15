@@ -2,9 +2,8 @@
 
 module Parser.Grammar (parseProgram) where
 
-import           Control.Applicative (Alternative (..), many)
+import           Control.Applicative (Alternative (..))
 import           Data.Functor        (($>))
-import           Language.C.Name     (Identifier)
 import           Language.C.Syntax   (Block (..), BlockItem (..),
                                       Declaration (..), Exp, ForInit (..),
                                       FunctionDeclaration (FunctionDeclaration),
@@ -15,12 +14,13 @@ import           Language.C.Type     (CType (..))
 import           Lexer.Token         (Token (..), TokenType, tokenType)
 import qualified Lexer.Token         as Token
 import           Parser.Core         (Parser, consumeToken, expect, expectEOF,
-                                      peekToken, peekTokens, withSpan)
-import           Parser.Expression   (parseExpression, parseIdentifier)
+                                      parseIdentifier, peekToken, peekTokens,
+                                      withSpan)
+import           Parser.Declarator   (ParsedDeclarator (..), parseDeclarator)
+import           Parser.Expression   (parseExpression)
 import           Parser.Phase        (ParsedDeclaration (..), ParsedNode (..),
                                       ParserPhase)
-import           Parser.Specifier    (parseDeclarationSpecifiers,
-                                      parseTypeSpecifiers)
+import           Parser.Specifier    (parseDeclarationSpecifiers)
 
 parseProgram :: Parser (Program ParserPhase)
 parseProgram = Program <$> parseDeclarations <* expectEOF
@@ -31,54 +31,23 @@ parseProgram = Program <$> parseDeclarations <* expectEOF
 
 parseDeclaration :: Parser (Declaration ParserPhase)
 parseDeclaration = do
-  ((typ, storageClass, name, declaration), span') <- withSpan $ do
-    (typ, storageClass, _) <- parseDeclarationSpecifiers
-    name <- parseIdentifier
-    declaration <- peekToken >>= \case
-      Just token | tokenType token == Token.OpenParens -> Left <$> parseFunctionRest
-      _ -> Right <$> parseVariableRest
-    pure (typ, storageClass, name, declaration)
-  pure $ case declaration of
-    Left (params, body) ->
-      let (paramTypes, paramNames) = unzip params
-          funType = FunctionType paramTypes typ
-      in
-        FunDecl
-          (FunctionDeclaration
-            (ParsedDeclaration span' funType)
-            name
-            paramNames
-            body
-            storageClass)
-
-    Right initialiser ->
-      VarDecl
-        (VarDeclaration
-          (ParsedDeclaration span' typ)
-          name
-          initialiser
-          storageClass)
-
-parseFunctionRest :: Parser ([(CType, Identifier)], Maybe (Block ParserPhase))
-parseFunctionRest = do
-  _ <- expect Token.OpenParens
-  params <- parseParameters
-  _ <- expect Token.CloseParens
-  body <- peekToken >>= \case
-    Just token | tokenType token == Token.Semicolon -> consumeToken $> Nothing
-    _ -> Just <$> parseBlock
-  pure (params, body)
-  where
-    parseParameters :: Parser [(CType, Identifier)]
-    parseParameters =
-      (expect (Token.Keyword Token.Void) $> [])
-        <|> ((:) <$> parseParameter <*> many (expect Token.Comma *> parseParameter))
-
-    parseParameter :: Parser (CType, Identifier)
-    parseParameter = do
-      (typ, _span) <- parseTypeSpecifiers
-      name <- parseIdentifier
-      return (typ, name)
+  ((storageClass, declarator), span') <- withSpan $ do
+    (baseType, storageClass, _) <- parseDeclarationSpecifiers
+    declarator <- parseDeclarator baseType
+    pure (storageClass, declarator)
+  case declaratorType declarator of
+    FunctionType _ FunctionType {} -> empty
+    funType@FunctionType {} -> do
+      body <- peekToken >>= \case
+        Just token | tokenType token == Token.Semicolon -> consumeToken $> Nothing
+        _ -> Just <$> parseBlock
+      parameters <- maybe empty pure (declaratorParameters declarator)
+      pure $ FunDecl (FunctionDeclaration (ParsedDeclaration span' funType)
+        (declaratorName declarator) parameters body storageClass)
+    typ -> do
+      initialiser <- parseVariableRest
+      pure $ VarDecl (VarDeclaration (ParsedDeclaration span' typ)
+        (declaratorName declarator) initialiser storageClass)
 
 parseVariableRest :: Parser (Maybe (Exp ParserPhase))
 parseVariableRest = do

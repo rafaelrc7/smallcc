@@ -29,6 +29,7 @@ data IdentifierAttrs
 
 data InitialValue
   = Initial Constant
+  | InitialPointer Identifier
   | Tentative
   | NoInitializer
   deriving (Show, Eq)

@@ -18,8 +18,7 @@ import           Assembly.IR          (FloatingFormat (DoubleFormat),
                                        ObjectType (FloatingObject))
 import           Assembly.Symbol      (ObjEntry (ObjEntry),
                                        ObjectStorage (StaticStorage),
-                                       Symbol (SObjEntry),
-                                       SymbolTable,
+                                       Symbol (SObjEntry), SymbolTable,
                                        SymbolVisibility (LocalSymbol))
 import           Control.Monad.Except (ExceptT, runExceptT, throwError)
 import           Control.Monad.State  (State, evalState, gets, modify')
@@ -27,10 +26,11 @@ import           Data.Map             (Map, (!?))
 import qualified Data.Map             as M
 import qualified Data.Text            as T
 import           Data.Word            (Word64)
-import           Numeric.Natural      (Natural)
 import           Language.C.Constant  (CFloatingConstant (..),
                                        floatingConstantBits)
-import           Language.C.Name      (Identifier (Identifier), LabelName (LabelName))
+import           Language.C.Name      (Identifier (Identifier),
+                                       LabelName (LabelName))
+import           Numeric.Natural      (Natural)
 import           Tacky.Symbol         (ValueName (NamedValue))
 
 type AssemblyGenerator = ExceptT AssemblyError (State AssemblyGeneratorState)

@@ -127,6 +127,8 @@ data UnaryOperator
   = Complement
   | Negate
   | Not
+  | AddressOf
+  | Dereference
   | UnaryAssignmentOperator UnaryAssignmentOperator
   deriving (Show, Eq, Ord)
 
@@ -357,6 +359,8 @@ instance PrettyPrinter UnaryOperator where
   pretty Complement                   = "~"
   pretty Negate                       = "-"
   pretty Not                          = "!"
+  pretty AddressOf                    = "&"
+  pretty Dereference                  = "*"
   pretty (UnaryAssignmentOperator op) = pretty op
 
 instance PrettyPrinter UnaryAssignmentOperator where

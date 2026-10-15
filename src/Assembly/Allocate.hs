@@ -5,7 +5,7 @@ import           Assembly.Error             (AssemblyErrorKind (..),
 import           Assembly.Generator         (AssemblyGenerator,
                                              getBackendSymbol)
 import           Assembly.IR                (Alignment (Alignment),
-                                             Instruction (Binary, Cmp, Cvtsi2sd, Cvttsd2si, Div, FloatCmp, Idiv, Mov, MovZeroExtend, Movsx, Push, PushFloat, SetCC, Unary),
+                                             Instruction (Binary, Cmp, Cvtsi2sd, Cvttsd2si, Div, FloatCmp, Idiv, Lea, Mov, MovZeroExtend, Movsx, Push, PushFloat, SetCC, Unary),
                                              MemoryOperand (Data, Pseudo, Stack),
                                              ObjectType, Operand (Memory),
                                              Program (..),
@@ -45,6 +45,7 @@ allocate (Program topLevels) = mapM allocateTopLevel topLevels
       Mov format source destination -> Mov format <$> allocateOperand source <*> allocateOperand destination
       Movsx source destination -> Movsx <$> allocateOperand source <*> allocateOperand destination
       MovZeroExtend src dst -> MovZeroExtend <$> allocateOperand src <*> allocateOperand dst
+      Lea source destination -> Lea <$> allocateMemoryOperand source <*> allocateOperand destination
       Cvttsd2si width src dst -> Cvttsd2si width <$> allocateOperand src <*> allocateOperand dst
       Cvtsi2sd width src dst -> Cvtsi2sd width <$> allocateOperand src <*> allocateOperand dst
       FloatCmp src dst -> FloatCmp <$> allocateOperand src <*> allocateOperand dst
