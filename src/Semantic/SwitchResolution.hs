@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE LambdaCase       #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
 
 module Semantic.SwitchResolution (resolveSwitches) where
@@ -50,7 +51,11 @@ resolveFunction (FunctionDeclaration annotation name parameters body storage) =
 
 resolveVariable :: VarDeclaration TypeChecked -> SwitchResolver (VarDeclaration SwitchResolved)
 resolveVariable (VarDeclaration annotation name initialiser storage) =
-  VarDeclaration annotation name <$> traverse resolveExpression initialiser <*> pure storage
+  VarDeclaration annotation name <$> traverse resolveInitializer initialiser <*> pure storage
+
+resolveInitializer = \case
+  SingleInitializer expression -> SingleInitializer <$> resolveExpression expression
+  CompoundInitializer initializers -> CompoundInitializer <$> mapM resolveInitializer initializers
 
 resolveBlock :: Block TypeChecked -> SwitchResolver (Block SwitchResolved)
 resolveBlock (Block items) = Block <$> mapM resolveBlockItem items
@@ -131,6 +136,7 @@ resolveExpression expression = case expression of
   Conditional annotation condition consequent alternative -> Conditional annotation <$> resolveExpression condition <*> resolveExpression consequent <*> resolveExpression alternative
   FunctionCall annotation name arguments -> FunctionCall annotation name <$> mapM resolveExpression arguments
   Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr
+  Subscript annotation array index -> Subscript annotation <$> resolveExpression array <*> resolveExpression index
 
 switchExpressionAnnotation :: Exp TypeChecked -> Typed ParsedNode
 switchExpressionAnnotation (Constant annotation _) = annotation
@@ -142,6 +148,7 @@ switchExpressionAnnotation (Assignment annotation _ _ _) =
   typedAssignmentPrevious annotation
 switchExpressionAnnotation (Conditional annotation _ _ _) = annotation
 switchExpressionAnnotation (FunctionCall annotation _ _) = annotation
+switchExpressionAnnotation (Subscript annotation _ _) = annotation
 
 normalizeCaseConstant :: CType -> Constant -> Constant
 normalizeCaseConstant (IntegerType IntRank Signed) (IntegerConstant constant) =

@@ -124,6 +124,11 @@ parsePostfixExpression :: Parser (Exp ParserPhase)
 parsePostfixExpression = parsePrimaryExpression >>= consumePostfix
   where
     consumePostfix expression = peekToken >>= \case
+      Just token | tokenType token == Token.OpenBracket -> do
+        _ <- consumeToken
+        index <- parseExpression
+        close <- expect Token.CloseBracket
+        consumePostfix (Subscript (ParsedNode (expressionSpan expression `through` tokenSpan close)) expression index)
       Just token | tokenType token == Token.Decrement -> postfix PostDecrement expression
       Just token | tokenType token == Token.Increment -> postfix PostIncrement expression
       _ -> pure expression
@@ -246,6 +251,7 @@ expressionSpan (Assignment annotation _ _ _)  = parsedNodeSpan annotation
 expressionSpan (Conditional annotation _ _ _) = parsedNodeSpan annotation
 expressionSpan (FunctionCall annotation _ _)  = parsedNodeSpan annotation
 expressionSpan (Cast annotation _ _)          = parsedNodeSpan annotation
+expressionSpan (Subscript annotation _ _)     = parsedNodeSpan annotation
 
 through :: SourceSpan -> SourceSpan -> SourceSpan
 through (SourceSpan start _) (SourceSpan _ end) = SourceSpan start end

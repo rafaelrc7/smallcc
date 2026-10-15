@@ -30,6 +30,7 @@ data IdentifierAttrs
 data InitialValue
   = Initial Constant
   | InitialPointer Identifier
+  | InitialArray [InitialValue]
   | Tentative
   | NoInitializer
   deriving (Show, Eq)

@@ -36,7 +36,8 @@ import           Language.C.Syntax     (Exp, ExtensionPoint (..), X,
                                         XCaseV, XCast, XConditional, XConstant,
                                         XContinue, XDefault, XDoWhile, XFor,
                                         XFunDecl, XFunctionCall, XGoto, XLabel,
-                                        XSwitch, XUnary, XVar, XVarDecl, XWhile)
+                                        XSubscript, XSwitch, XUnary, XVar,
+                                        XVarDecl, XWhile)
 import           Parser.Phase          (ParserX)
 
 data NamesResolved
@@ -92,6 +93,7 @@ type family TypeCheckedX point where
   TypeCheckedX 'AtAssignment = TypedAssignment (ControlFlowResolvedX 'AtAssignment)
   TypeCheckedX 'AtConditional = Typed (ControlFlowResolvedX 'AtConditional)
   TypeCheckedX 'AtFunctionCall = Typed (ControlFlowResolvedX 'AtFunctionCall)
+  TypeCheckedX 'AtSubscript = Typed (ControlFlowResolvedX 'AtSubscript)
   TypeCheckedX 'AtFunDecl = Typed (ControlFlowResolvedX 'AtFunDecl)
   TypeCheckedX 'AtVarDecl = Typed (ControlFlowResolvedX 'AtVarDecl)
   TypeCheckedX 'AtCaseValue = Constant
@@ -100,7 +102,7 @@ type family TypeCheckedX point where
 type TypedExpressions p =
   ( HasType (XConstant p), HasType (XCast p), HasType (XVar p), HasType (XUnary p),
     HasType (XBinary p), HasType (XAssignment p), HasType (XConditional p),
-    HasType (XFunctionCall p)
+    HasType (XFunctionCall p), HasType (XSubscript p)
   )
 
 type LowerablePhase p =

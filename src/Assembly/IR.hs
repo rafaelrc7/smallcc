@@ -20,6 +20,7 @@ data ObjectType
   = IntegerObject IntegerFormat
   | FloatingObject FloatingFormat
   | PointerObject
+  | ArrayObject ObjectType Integer
   deriving (Show, Eq, Ord)
 
 data IntegerFormat
@@ -51,6 +52,7 @@ data TopLevel
 data StaticInitializer
   = StaticValue Constant
   | StaticAddress (Maybe Identifier)
+  | StaticArray [StaticInitializer]
   deriving (Show)
 
 data Instruction where
@@ -190,14 +192,27 @@ objectTypeSize :: ObjectType -> Int
 objectTypeSize (IntegerObject format) = widthBytes (integerFormatWidth format)
 objectTypeSize (FloatingObject DoubleFormat) = 8
 objectTypeSize PointerObject = 8
+objectTypeSize (ArrayObject element count) = objectTypeSize element * fromInteger count
 
 objectTypeAlignment :: ObjectType -> Alignment
-objectTypeAlignment = Alignment . objectTypeSize
+objectTypeAlignment (ArrayObject element count) = Alignment (arrayAlignment (objectTypeSize element * fromInteger count))
+objectTypeAlignment objectType = Alignment (objectTypeSize objectType)
+
+arrayAlignment :: Int -> Int
+arrayAlignment size
+  | size >= 16 = 16
+  | otherwise = highestPowerOfTwo size
+  where
+    highestPowerOfTwo value = go 1 value
+    go alignment value
+      | value < 2 = alignment
+      | otherwise = go (alignment * 2) (value `div` 2)
 
 objectTypeRegisterClass :: ObjectType -> RegisterClass
 objectTypeRegisterClass IntegerObject {}  = GeneralPurpose
 objectTypeRegisterClass FloatingObject {} = XMMRegisters
 objectTypeRegisterClass PointerObject     = GeneralPurpose
+objectTypeRegisterClass ArrayObject {}    = error "array objects do not have a register class"
 
 widthBytes :: Width -> Int
 widthBytes Byte     = 1

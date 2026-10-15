@@ -34,6 +34,8 @@ data TokenType
   | CloseParens
   | OpenBrace
   | CloseBrace
+  | OpenBracket
+  | CloseBracket
   | Semicolon
   | Complement
   | Decrement
@@ -142,6 +144,8 @@ instance PrettyPrinter TokenType where
   pretty CloseParens                  = ")"
   pretty OpenBrace                    = "{"
   pretty CloseBrace                   = "}"
+  pretty OpenBracket                  = "["
+  pretty CloseBracket                 = "]"
   pretty Semicolon                    = ";"
   pretty Complement                   = "~"
   pretty Decrement                    = "--"

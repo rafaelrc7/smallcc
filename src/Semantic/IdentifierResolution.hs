@@ -1,5 +1,6 @@
 {-# LANGUAGE DataKinds         #-}
 {-# LANGUAGE FlexibleContexts  #-}
+{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
 
@@ -63,7 +64,7 @@ resolveFunction (FunctionDeclaration annotation name parameters body storage) = 
 
 resolveVariable hasLinkage (VarDeclaration annotation name initialiser storage) = do
   resolvedName <- resolveNew annotation hasLinkage name
-  resolvedInitialiser <- traverse resolveExpression initialiser
+  resolvedInitialiser <- traverse resolveInitializer initialiser
   pure (VarDeclaration annotation resolvedName resolvedInitialiser storage)
 
 resolveNew annotation hasLinkage name = do
@@ -141,3 +142,8 @@ resolveExpression expression = case expression of
   Conditional annotation condition consequent alternative -> Conditional annotation <$> resolveExpression condition <*> resolveExpression consequent <*> resolveExpression alternative
   FunctionCall annotation name arguments -> FunctionCall annotation <$> lookupName annotation name <*> mapM resolveExpression arguments
   Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr
+  Subscript annotation array index -> Subscript annotation <$> resolveExpression array <*> resolveExpression index
+
+resolveInitializer = \case
+  SingleInitializer expression -> SingleInitializer <$> resolveExpression expression
+  CompoundInitializer initializers -> CompoundInitializer <$> mapM resolveInitializer initializers

@@ -1,6 +1,8 @@
 {-# LANGUAGE DataKinds         #-}
 {-# LANGUAGE GADTs             #-}
+{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# OPTIONS_GHC -Wno-incomplete-patterns #-}
 
 module Assembly.Generate (generate) where
 
@@ -57,7 +59,13 @@ generateTopLevel (Tacky.StaticVariable name _ initial) = do
   let initial' = case initial of
         Tacky.ConstantInitializer value -> StaticValue value
         Tacky.PointerInitializer value  -> StaticAddress value
+        Tacky.ArrayInitializer values   -> StaticArray (map staticInitializer values)
   pure (StaticVariable name global alignment initial')
+  where
+    staticInitializer staticInitial = case staticInitial of
+      Tacky.ConstantInitializer value -> StaticValue value
+      Tacky.PointerInitializer value -> StaticAddress value
+      Tacky.ArrayInitializer values -> StaticArray (map staticInitializer values)
 
 generateStaticFloatingConstants :: AssemblyGenerator [TopLevel]
 generateStaticFloatingConstants = do
@@ -111,6 +119,9 @@ generateInstruction instruction = case instruction of
   Tacky.GetAddress source destination -> generateGetAddress source destination
   Tacky.Load source destination -> generateLoad source destination
   Tacky.Store source destination -> generateStore source destination
+  Tacky.AddPtr pointer index scale destination -> generatePointerOffset Add pointer index scale destination
+  Tacky.SubPtr pointer index scale destination -> generatePointerOffset Sub pointer index scale destination
+  Tacky.PtrDiff left right scale destination -> generatePointerDifference left right scale destination
 
 generateReturn :: Tacky.Value -> AssemblyGenerator [Instruction]
 generateReturn value = do
@@ -182,6 +193,29 @@ generateStore source pointer = do
     PointerObject -> do
       sourceOperand <- integerValueOperand source
       pure [loadAddress, Mov (IntegerFormat Quadword) sourceOperand address]
+
+generatePointerOffset :: IntegerBinaryOperator -> Tacky.Value -> Tacky.Value -> Integer -> Tacky.Value -> AssemblyGenerator [Instruction]
+generatePointerOffset operation pointer index scale destination = do
+  pointerOperand <- integerValueOperand pointer
+  indexOperand <- integerValueOperand index
+  destinationOperand <- integerValueOperand destination
+  indexWidth <- valueWidth index
+  signedness <- valueSignedness index
+  let extend = case (indexWidth, signedness) of
+        (Quadword, _) -> [Mov (IntegerFormat Quadword) indexOperand (Reg R10)]
+        (_, Signed)   -> [Movsx indexOperand (Reg R10)]
+        (_, Unsigned) -> [MovZeroExtend indexOperand (Reg R10)]
+      scaleInstruction | scale == 1 = []
+                       | otherwise = [Binary (IntegerFormat Quadword) Mult (Imm scale) (Reg R10)]
+  pure ([Mov (IntegerFormat Quadword) pointerOperand destinationOperand] <> extend <> scaleInstruction <> [Binary (IntegerFormat Quadword) operation (Reg R10) destinationOperand])
+
+generatePointerDifference :: Tacky.Value -> Tacky.Value -> Integer -> Tacky.Value -> AssemblyGenerator [Instruction]
+generatePointerDifference left right scale destination = do
+  leftOperand <- integerValueOperand left
+  rightOperand <- integerValueOperand right
+  destinationOperand <- integerValueOperand destination
+  let divide = if scale == 1 then [] else [Mov (IntegerFormat Quadword) (Imm scale) (Reg R10), Idiv Quadword (Reg R10)]
+  pure ([Mov (IntegerFormat Quadword) leftOperand (Reg AX), Binary (IntegerFormat Quadword) Sub rightOperand (Reg AX), Cdq Quadword] <> divide <> [Mov (IntegerFormat Quadword) (Reg AX) destinationOperand])
 
 integerUnary :: UnaryOperator -> Tacky.Value -> Tacky.Value -> AssemblyGenerator [Instruction]
 integerUnary operator source destination = do
@@ -319,8 +353,11 @@ generateIntegerBinary operator left right destination = case operator of
       destinationOperand <- integerValueOperand destination
       pure [Cmp leftWidth rightOperand leftOperand, Mov (IntegerFormat destinationWidth) (Imm 0) destinationOperand, SetCC condition destinationOperand]
     comparison' (signedCondition, unsignedCondition) = do
-      signedness <- valueSignedness left
-      comparison (if signedness == Signed then signedCondition else unsignedCondition)
+      valueObjectType left >>= \case
+        PointerObject -> comparison unsignedCondition
+        _ -> do
+          signedness <- valueSignedness left
+          comparison (if signedness == Signed then signedCondition else unsignedCondition)
     division resultRegister = do
       width <- valueWidth destination
       leftOperand <- integerValueOperand left

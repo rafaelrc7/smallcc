@@ -23,6 +23,6 @@ data SymbolAttributes
 data ValueName = NamedValue Identifier | TemporaryValue TemporaryId
   deriving (Show, Eq, Ord)
 
-data InitialValue = Initial Constant | InitialPointer Identifier | Tentative | NoInitializer
+data InitialValue = Initial Constant | InitialPointer Identifier | InitialArray [InitialValue] | Tentative | NoInitializer
   deriving (Show, Eq)
 

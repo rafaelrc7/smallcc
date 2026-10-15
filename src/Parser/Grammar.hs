@@ -5,9 +5,10 @@ module Parser.Grammar (parseProgram) where
 import           Control.Applicative (Alternative (..))
 import           Data.Functor        (($>))
 import           Language.C.Syntax   (Block (..), BlockItem (..),
-                                      Declaration (..), Exp, ForInit (..),
+                                      Declaration (..), ForInit (..),
                                       FunctionDeclaration (FunctionDeclaration),
-                                      Label (..), Program (..), Statement (..),
+                                      Initializer (..), Label (..),
+                                      Program (..), Statement (..),
                                       UnlabeledStatement (..),
                                       VarDeclaration (VarDeclaration))
 import           Language.C.Type     (CType (..))
@@ -36,7 +37,7 @@ parseDeclaration = do
     declarator <- parseDeclarator baseType
     pure (storageClass, declarator)
   case declaratorType declarator of
-    FunctionType _ FunctionType {} -> empty
+    typ | invalidDeclaratorType typ -> empty
     funType@FunctionType {} -> do
       body <- peekToken >>= \case
         Just token | tokenType token == Token.Semicolon -> consumeToken $> Nothing
@@ -49,12 +50,41 @@ parseDeclaration = do
       pure $ VarDecl (VarDeclaration (ParsedDeclaration span' typ)
         (declaratorName declarator) initialiser storageClass)
 
-parseVariableRest :: Parser (Maybe (Exp ParserPhase))
+invalidDeclaratorType :: CType -> Bool
+invalidDeclaratorType typ = case typ of
+  FunctionType _ result -> case result of
+    FunctionType {} -> True
+    ArrayType {}    -> True
+    _               -> False
+  ArrayType element _ -> case element of
+    FunctionType {} -> True
+    _               -> False
+  _ -> False
+
+parseVariableRest :: Parser (Maybe (Initializer ParserPhase))
 parseVariableRest = do
   initialiser <- peekToken >>= \case
-    Just token | tokenType token == Token.Equals -> consumeToken *> (Just <$> parseExpression)
+    Just token | tokenType token == Token.Equals -> consumeToken *> (Just <$> parseInitializer)
     _ -> pure Nothing
   initialiser <$ expect Token.Semicolon
+
+parseInitializer :: Parser (Initializer ParserPhase)
+parseInitializer = peekToken >>= \case
+  Just token | tokenType token == Token.OpenBrace -> do
+    _ <- expect Token.OpenBrace
+    initialisers <- (:) <$> parseInitializer <*> manyInitializers
+    _ <- optionalBefore Token.CloseBrace (expect Token.Comma)
+    _ <- expect Token.CloseBrace
+    pure (CompoundInitializer initialisers)
+  _ -> SingleInitializer <$> parseExpression
+  where
+    manyInitializers = do
+      separator <- optionalBefore Token.CloseBrace (expect Token.Comma)
+      case separator of
+        Nothing -> pure []
+        Just _ -> peekToken >>= \case
+          Just token | tokenType token == Token.CloseBrace -> pure []
+          _ -> (:) <$> parseInitializer <*> manyInitializers
 
 parseBlock :: Parser (Block ParserPhase)
 parseBlock = expect Token.OpenBrace *> (Block <$> items) <* expect Token.CloseBrace

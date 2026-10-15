@@ -75,6 +75,7 @@ emitTopLevel (StaticVariable name global alignment constant) = do
           in if bits == 0
             then (".bss\n", ".zero 8\n")
             else (".data\n", ".quad " <> number bits <> "\n")
+      StaticArray values -> (".data\n", Text.concat (map emitStaticInitializer values))
 emitTopLevel (StaticConstant label alignment (CC.FloatingConstant constant)) =
   tell (".section .rodata\n" <> alignmentDirective <> ".L" <> identifierText label <> ":\n.quad " <> number (CC.floatingConstantBits constant) <> "\n")
   where
@@ -82,6 +83,17 @@ emitTopLevel (StaticConstant label alignment (CC.FloatingConstant constant)) =
 emitTopLevel (StaticConstant _label (Alignment _alignment) (CC.IntegerConstant _value)) =
   error "floating-point static constant emission is not implemented"
 
+emitStaticInitializer :: StaticInitializer -> Text
+emitStaticInitializer initializer = case initializer of
+  StaticAddress Nothing -> ".zero 8\n"
+  StaticAddress (Just target) -> ".quad " <> identifierText target <> "\n"
+  StaticArray values -> Text.concat (map emitStaticInitializer values)
+  StaticValue value -> case value of
+    IntegerConstant (CInt v) -> ".long " <> number v <> "\n"
+    IntegerConstant (CUInt v) -> ".long " <> number v <> "\n"
+    IntegerConstant (CLong v) -> ".quad " <> number v <> "\n"
+    IntegerConstant (CULong v) -> ".quad " <> number v <> "\n"
+    FloatingConstant floating -> ".quad " <> number (CC.floatingConstantBits floating) <> "\n"
 emitInstruction :: Instruction -> Emitter ()
 emitInstruction instruction = case instruction of
   Mov (IntegerFormat width) source destination ->

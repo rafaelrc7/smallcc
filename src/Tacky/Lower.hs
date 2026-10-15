@@ -18,9 +18,10 @@ import           Language.C.Name            (Identifier, LabelName (..),
                                              TemporaryId (..), UniqueId (..),
                                              identifierText)
 import qualified Language.C.Syntax          as C
-import           Language.C.Type            (CType (FloatingType, FunctionType, IntegerType, PointerType),
+import           Language.C.Type            (CType (ArrayType, FloatingType, FunctionType, IntegerType, PointerType),
                                              FloatingRank (..),
-                                             IntegerRank (..), Signedness (..))
+                                             IntegerRank (..), Signedness (..),
+                                             TypeSize (..), typeSize)
 import           Numeric.Natural            (Natural)
 import qualified Semantic.Symbol            as Semantic
 import           SemanticAnalyzer.Phase     (HasResolvedLabel (resolvedLabel),
@@ -93,6 +94,7 @@ convertSymbols = Map.fromList . map convert . Map.toList
     convertInitial :: Semantic.InitialValue -> InitialValue
     convertInitial (Semantic.Initial value)       = Initial value
     convertInitial (Semantic.InitialPointer name) = InitialPointer name
+    convertInitial (Semantic.InitialArray values) = InitialArray (map convertInitial values)
     convertInitial Semantic.Tentative             = Tentative
     convertInitial Semantic.NoInitializer         = NoInitializer
 
@@ -100,7 +102,7 @@ lowerStaticVariables :: SymbolTable -> [TopLevel]
 lowerStaticVariables = mapMaybe lower . Map.toList
   where
     lower :: (ValueName, Symbol) -> Maybe TopLevel
-    lower (NamedValue name, Symbol typ (StaticAttributes initial global)) = case initial of
+    lower (NamedValue name, Symbol typ (StaticAttributes staticInitial global)) = case staticInitial of
       Initial value
         | PointerType {} <- typ -> case value of
             CC.IntegerConstant integer
@@ -111,15 +113,29 @@ lowerStaticVariables = mapMaybe lower . Map.toList
             Just $ StaticVariable name global (ConstantInitializer value)
       InitialPointer target ->
         Just $ StaticVariable name global (PointerInitializer (Just target))
+      InitialArray values ->
+        Just $ StaticVariable name global (ArrayInitializer (map toInitializer values))
       Tentative     ->
         Just . StaticVariable name global $ case typ of
           (IntegerType rank signedness) -> ConstantInitializer (CC.integerConstant rank signedness 0)
           (FloatingType rank)           -> ConstantInitializer (CC.floatingConstant rank 0.0)
           PointerType {}                -> PointerInitializer Nothing
+          ArrayType element count       -> ArrayInitializer (replicate (fromInteger count) (zero element))
           (FunctionType _ _)            -> error "FunctionType can't be a static initializer"
       NoInitializer ->
         Nothing
     lower _ = Nothing
+    toInitializer (Initial value) = ConstantInitializer value
+    toInitializer (InitialPointer target) = PointerInitializer (Just target)
+    toInitializer (InitialArray values) = ArrayInitializer (map toInitializer values)
+    toInitializer Tentative = error "TACKY invariant violated: nested tentative initializer"
+    toInitializer NoInitializer = error "TACKY invariant violated: nested absent initializer"
+    zero element = case element of
+      IntegerType rank signedness -> ConstantInitializer (CC.integerConstant rank signedness 0)
+      FloatingType rank -> ConstantInitializer (CC.floatingConstant rank 0)
+      PointerType {} -> PointerInitializer Nothing
+      ArrayType child count -> ArrayInitializer (replicate (fromInteger count) (zero child))
+      FunctionType {} -> error "function cannot be an array element"
 
 emit :: Instruction -> Lower ()
 emit instruction = modify' (\state -> state {instructions = instructions state ++ [instruction]})
@@ -163,9 +179,13 @@ lowerDeclaration declaration = case declaration of
   C.VarDecl (C.VarDeclaration _ _ Nothing _) -> pure ()
   C.VarDecl (C.VarDeclaration _ _ _ (Just C.Static)) -> pure ()
   C.VarDecl (C.VarDeclaration _ _ _ (Just C.Extern)) -> pure ()
-  C.VarDecl (C.VarDeclaration _ name (Just initialiser) _) -> do
+  C.VarDecl (C.VarDeclaration _ name (Just (C.SingleInitializer initialiser)) _) -> do
     value <- lowerExpression initialiser
     emit (Copy value (Variable (NamedValue name)))
+  C.VarDecl (C.VarDeclaration annotation name (Just initialiser@(C.CompoundInitializer _)) _) -> do
+    base <- newTemporary (PointerType (getType annotation))
+    emit (GetAddress (Variable (NamedValue name)) base)
+    lowerCompoundInitializer base 0 (getType annotation) initialiser
 
 lowerStatement :: LowerablePhase p => C.Statement p -> Lower ()
 lowerStatement statement = case statement of
@@ -261,6 +281,13 @@ lowerForInit initial = case initial of
 lowerExpression :: LowerablePhase p => C.Exp p -> Lower Value
 lowerExpression expression = case expression of
   C.Constant _ value -> pure (Constant value)
+  C.Cast _ targetType expr | ArrayType _ _ <- expressionType expr -> do
+    source <- lowerLValue expr
+    destination <- newTemporary targetType
+    case source of
+      Direct value     -> emit (GetAddress value destination)
+      Indirect pointer -> emit (Copy pointer destination)
+    pure destination
   C.Cast _ targetType expr -> lowerExpression expr >>= convertValue targetType
   C.Var _ name -> pure (Variable (NamedValue name))
   C.Unary annotation C.AddressOf operand -> case operand of
@@ -269,8 +296,8 @@ lowerExpression expression = case expression of
       source <- lowerLValue operand
       destination <- newTemporary (getType annotation)
       case source of
-        Direct value -> emit (GetAddress value destination)
-        Indirect _ -> error "TACKY invariant violated: addressable expression has no direct location"
+        Direct value     -> emit (GetAddress value destination)
+        Indirect pointer -> emit (Copy pointer destination)
       pure destination
   C.Unary annotation C.Dereference operand -> do
     source <- lowerLValue (C.Unary annotation C.Dereference operand)
@@ -295,6 +322,29 @@ lowerExpression expression = case expression of
   C.Unary annotation (C.UnaryAssignmentOperator C.PostIncrement) operand -> lowerPostAssignment (getType annotation) Add operand
   C.Binary _ C.And left right -> lowerAnd left right
   C.Binary _ C.Or left right -> lowerOr left right
+  C.Binary annotation C.Add left right | PointerType element <- getType annotation -> do
+    leftValue <- lowerExpression left
+    rightValue <- lowerExpression right
+    destination <- newTemporary (getType annotation)
+    let (pointer, index) = case expressionType left of
+          PointerType {} -> (leftValue, rightValue)
+          _              -> (rightValue, leftValue)
+    emit (AddPtr pointer index (pointeeSize element) destination)
+    pure destination
+  C.Binary annotation C.Subtract left right
+    | PointerType element <- expressionType left
+    , PointerType _ <- expressionType right -> do
+      leftValue <- lowerExpression left
+      rightValue <- lowerExpression right
+      destination <- newTemporary (getType annotation)
+      emit (PtrDiff leftValue rightValue (pointeeSize element) destination)
+      pure destination
+  C.Binary annotation C.Subtract left right | PointerType element <- getType annotation -> do
+    pointer <- lowerExpression left
+    index <- lowerExpression right
+    destination <- newTemporary (getType annotation)
+    emit (SubPtr pointer index (pointeeSize element) destination)
+    pure destination
   C.Binary annotation operator left right -> lowerBinary (getType annotation) (binaryOperator operator) left right
   C.Assignment _ left C.Assign right -> do
     source <- lowerExpression right
@@ -306,10 +356,20 @@ lowerExpression expression = case expression of
     destinationValue <- loadLValue (getType annotation) destination
     source <- lowerExpression right
     let operationType = getOperationType annotation
-    operationLeft <- convertValue operationType destinationValue
-    temporary <- newTemporary operationType
-    emit (Binary (assignmentOperator operator) operationLeft source temporary)
-    result <- convertValue (getType annotation) temporary
+    result <- case (getType annotation, operator) of
+      (PointerType element, C.AddAssign) -> do
+        temporary <- newTemporary (getType annotation)
+        emit (AddPtr destinationValue source (pointeeSize element) temporary)
+        pure temporary
+      (PointerType element, C.SubAssign) -> do
+        temporary <- newTemporary (getType annotation)
+        emit (SubPtr destinationValue source (pointeeSize element) temporary)
+        pure temporary
+      _ -> do
+        operationLeft <- convertValue operationType destinationValue
+        temporary <- newTemporary operationType
+        emit (Binary (assignmentOperator operator) operationLeft source temporary)
+        convertValue (getType annotation) temporary
     storeLValue destination result
     pure result
   C.FunctionCall annotation name arguments -> do
@@ -317,6 +377,12 @@ lowerExpression expression = case expression of
     result <- newTemporary (getType annotation)
     emit (FunCall name values result)
     pure result
+  C.Subscript annotation array index -> do
+    arrayValue <- lowerExpression array
+    indexValue <- lowerExpression index
+    pointer <- newTemporary (PointerType (getType annotation))
+    emit (AddPtr arrayValue indexValue (pointeeSize (getType annotation)) pointer)
+    loadLValue (getType annotation) (Indirect pointer)
 
 data LoweredLValue
   = Direct Value
@@ -326,6 +392,12 @@ lowerLValue :: LowerablePhase p => C.Exp p -> Lower LoweredLValue
 lowerLValue expression = case expression of
   C.Var _ name -> pure (Direct (Variable (NamedValue name)))
   C.Unary _ C.Dereference pointer -> Indirect <$> lowerExpression pointer
+  C.Subscript annotation array index -> do
+    arrayValue <- lowerExpression array
+    indexValue <- lowerExpression index
+    pointer <- newTemporary (PointerType (getType annotation))
+    emit (AddPtr arrayValue indexValue (pointeeSize (getType annotation)) pointer)
+    pure (Indirect pointer)
   _ -> error "TACKY invariant violated: non-lvalue reached lowering"
 
 loadLValue :: CType -> LoweredLValue -> Lower Value
@@ -339,6 +411,35 @@ storeLValue :: LoweredLValue -> Value -> Lower ()
 storeLValue (Direct destination) source = emit (Copy source destination)
 storeLValue (Indirect pointer) source   = emit (Store source pointer)
 
+lowerCompoundInitializer :: LowerablePhase p => Value -> Integer -> CType -> C.Initializer p -> Lower ()
+lowerCompoundInitializer base offset typ initializer = case (typ, initializer) of
+  (ArrayType element count, C.CompoundInitializer initializers) -> do
+    forM_ (zip [0 ..] initializers) $ \(index, value) ->
+      lowerCompoundInitializer base (offset + index * pointeeSize element) element value
+    forM_ [toInteger (length initializers) .. count - 1] $ \index ->
+      lowerZeroInitializer base (offset + index * pointeeSize element) element
+  (_, C.SingleInitializer expression) -> do
+    value <- lowerExpression expression
+    storeAt base offset typ value
+  _ -> error "TACKY invariant violated: invalid compound initializer"
+
+lowerZeroInitializer :: Value -> Integer -> CType -> Lower ()
+lowerZeroInitializer base offset typ = case typ of
+  ArrayType element count -> forM_ [0 .. count - 1] $ \index ->
+    lowerZeroInitializer base (offset + index * pointeeSize element) element
+  PointerType _ -> do
+    value <- convertValue typ (Constant (CC.integerConstant IntRank Signed 0))
+    storeAt base offset typ value
+  _ -> case CC.zeroConstant typ of
+    Just constant -> storeAt base offset typ (Constant constant)
+    Nothing -> error "TACKY invariant violated: zero initializer has no scalar value"
+
+storeAt :: Value -> Integer -> CType -> Value -> Lower ()
+storeAt base offset typ value = do
+  pointer <- newTemporary (PointerType typ)
+  emit (AddPtr base (Constant (CC.integerConstant IntRank Signed 1)) offset pointer)
+  emit (Store value pointer)
+
 lowerUnary :: LowerablePhase p => CType -> UnaryOperator -> C.Exp p -> Lower Value
 lowerUnary typ operator operand = do
   source <- lowerExpression operand
@@ -348,6 +449,17 @@ lowerUnary typ operator operand = do
 
 lowerPreAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
 lowerPreAssignment typ operator operand = do
+  case typ of
+    PointerType element -> do
+      destination <- lowerLValue operand
+      value <- loadLValue typ destination
+      emit (if operator == Add then AddPtr value (Constant (CC.integerConstant IntRank Signed 1)) (pointeeSize element) value else SubPtr value (Constant (CC.integerConstant IntRank Signed 1)) (pointeeSize element) value)
+      storeLValue destination value
+      pure value
+    _ -> lowerNumericPreAssignment typ operator operand
+
+lowerNumericPreAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
+lowerNumericPreAssignment typ operator operand = do
   one <-
     maybe
       (error "TACKY invariant violated: incremented value has no numeric type")
@@ -361,6 +473,18 @@ lowerPreAssignment typ operator operand = do
 
 lowerPostAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
 lowerPostAssignment typ operator operand = do
+  case typ of
+    PointerType element -> do
+      destination <- lowerLValue operand
+      value <- loadLValue typ destination
+      temporary <- newTemporary typ
+      emitMany [Copy value temporary, if operator == Add then AddPtr value (Constant (CC.integerConstant IntRank Signed 1)) (pointeeSize element) value else SubPtr value (Constant (CC.integerConstant IntRank Signed 1)) (pointeeSize element) value]
+      storeLValue destination value
+      pure temporary
+    _ -> lowerNumericPostAssignment typ operator operand
+
+lowerNumericPostAssignment :: LowerablePhase p => CType -> BinaryOperator -> C.Exp p -> Lower Value
+lowerNumericPostAssignment typ operator operand = do
   one <-
     maybe
       (error "TACKY invariant violated: incremented value has no numeric type")
@@ -420,6 +544,23 @@ assignmentOperator operator = case operator of
   C.DivAssign -> Divide; C.RemAssign -> Remainder; C.BitAndAssign -> BitAnd
   C.BitOrAssign -> BitOr; C.BitXORAssign -> BitXOR; C.BitShiftLeftAssign -> BitShiftLeft
   C.BitShiftRightAssign -> BitShiftRight; C.Assign -> error "plain assignment is lowered separately"
+
+pointeeSize :: CType -> Integer
+pointeeSize typ = case typeSize typ of
+  Just (TypeSize bytes) -> bytes
+  Nothing -> error "TACKY invariant violated: pointer to incomplete object"
+
+expressionType :: LowerablePhase p => C.Exp p -> CType
+expressionType expression = case expression of
+  C.Constant annotation _        -> getType annotation
+  C.Var annotation _             -> getType annotation
+  C.Cast annotation _ _          -> getType annotation
+  C.Unary annotation _ _         -> getType annotation
+  C.Binary annotation _ _ _      -> getType annotation
+  C.Assignment annotation _ _ _  -> getType annotation
+  C.Conditional annotation _ _ _ -> getType annotation
+  C.FunctionCall annotation _ _  -> getType annotation
+  C.Subscript annotation _ _     -> getType annotation
 
 valueType :: Value -> Lower CType
 valueType (Constant constant) =

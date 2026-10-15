@@ -82,6 +82,8 @@ scanToken =
     Just ')' -> consumeSymbol >> ret CloseParens
     Just '{' -> consumeSymbol >> ret OpenBrace
     Just '}' -> consumeSymbol >> ret CloseBrace
+    Just '[' -> consumeSymbol >> ret OpenBracket
+    Just ']' -> consumeSymbol >> ret CloseBracket
     Just ';' -> consumeSymbol >> ret Semicolon
     Just '~' -> consumeSymbol >> ret Complement
     Just '?' -> consumeSymbol >> ret QuestionMark

@@ -41,7 +41,7 @@ deriving instance (Forall Show p) => Show (FunctionDeclaration p)
 deriving instance (Forall Eq p) => Eq (FunctionDeclaration p)
 deriving instance (Forall Ord p) => Ord (FunctionDeclaration p)
 
-data VarDeclaration p = VarDeclaration (XVarDecl p) Identifier (Maybe (Exp p)) (Maybe StorageClass)
+data VarDeclaration p = VarDeclaration (XVarDecl p) Identifier (Maybe (Initializer p)) (Maybe StorageClass)
 
 data StorageClass = Static | Extern
   deriving (Show, Eq, Ord)
@@ -49,6 +49,18 @@ data StorageClass = Static | Extern
 deriving instance (Forall Show p) => Show (VarDeclaration p)
 deriving instance (Forall Eq p) => Eq (VarDeclaration p)
 deriving instance (Forall Ord p) => Ord (VarDeclaration p)
+
+data Initializer p
+  = SingleInitializer (Exp p)
+  | CompoundInitializer [Initializer p]
+
+deriving instance (Forall Show p) => Show (Initializer p)
+deriving instance (Forall Eq p) => Eq (Initializer p)
+deriving instance (Forall Ord p) => Ord (Initializer p)
+
+instance PrettyPrinter (Initializer p) where
+  pretty (SingleInitializer expression) = pretty expression
+  pretty (CompoundInitializer initializers) = "{" <> T.intercalate ", " (map pretty initializers) <> "}"
 
 data BlockItem p
   = BlockDeclaration (Declaration p)
@@ -118,6 +130,7 @@ data Exp p
   | Assignment (XAssignment p) (Exp p) AssignmentOperator (Exp p)
   | Conditional (XConditional p) (Exp p) (Exp p) (Exp p)
   | FunctionCall (XFunctionCall p) Identifier [Exp p]
+  | Subscript (XSubscript p) (Exp p) (Exp p)
 
 deriving instance (Forall Show p) => Show (Exp p)
 deriving instance (Forall Eq p) => Eq (Exp p)
@@ -235,10 +248,11 @@ data ExtensionPoint
   | AtFunDecl
   | AtVarDecl
   | AtFunctionCall
+  | AtSubscript
 
 type family X (p :: Type) (point :: ExtensionPoint) :: Type
 
-type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p))
+type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p), c (XSubscript p))
 
 type XExpression p = X p 'AtExpression
 type XCompound p = X p 'AtCompound
@@ -266,6 +280,7 @@ type XConditional p = X p 'AtConditional
 type XVarDecl p = X p 'AtVarDecl
 type XFunDecl p = X p 'AtFunDecl
 type XFunctionCall p = X p 'AtFunctionCall
+type XSubscript p = X p 'AtSubscript
 
 -- PrettyPrinter Instance --
 
@@ -352,6 +367,7 @@ instance PrettyPrinter (Exp p) where
   pretty (Assignment _ exprl op exprr) = "(" <> T.intercalate " " [pretty exprl, pretty op, pretty exprr] <> ")"
   pretty (Conditional _ cond exp1 exp2) = "(" <> pretty cond <> " ? " <> pretty exp1 <> " : " <> pretty exp2 <> ")"
   pretty (FunctionCall _ name args) = identifierText name <> "(" <> T.intercalate ", " (map pretty args) <> ")"
+  pretty (Subscript _ array index) = pretty array <> "[" <> pretty index <> "]"
   pretty (Cast _ typ expr) = "(" <> pretty typ <> ")" <> pretty expr
 
 instance PrettyPrinter UnaryOperator where

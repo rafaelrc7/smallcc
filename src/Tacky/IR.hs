@@ -24,6 +24,7 @@ data TopLevel
 data Initializer
   = ConstantInitializer Constant
   | PointerInitializer (Maybe Identifier)
+  | ArrayInitializer [Initializer]
   deriving (Show)
 
 data Instruction
@@ -42,6 +43,9 @@ data Instruction
   | GetAddress Value Value
   | Load Value Value
   | Store Value Value
+  | AddPtr Value Value Integer Value
+  | SubPtr Value Value Integer Value
+  | PtrDiff Value Value Integer Value
   | DoubleToInt Value Value
   | DoubleToUInt Value Value
   | IntToDouble Value Value

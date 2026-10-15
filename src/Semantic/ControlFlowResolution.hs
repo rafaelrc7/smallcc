@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleContexts  #-}
+{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
 
@@ -43,7 +44,7 @@ resolveFunction (FunctionDeclaration annotation name parameters body storage) = 
   pure (FunctionDeclaration annotation name parameters resolvedBody storage)
 
 resolveVariable (VarDeclaration annotation name initialiser storage) =
-  VarDeclaration annotation name <$> traverse resolveExpression initialiser <*> pure storage
+  VarDeclaration annotation name <$> traverse resolveInitializer initialiser <*> pure storage
 
 freshLabel caption = do
   unique <- gets nextLabel
@@ -125,3 +126,8 @@ resolveExpression expression = case expression of
   Conditional annotation condition consequent alternative -> Conditional annotation <$> resolveExpression condition <*> resolveExpression consequent <*> resolveExpression alternative
   FunctionCall annotation name arguments -> FunctionCall annotation name <$> mapM resolveExpression arguments
   Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr
+  Subscript annotation array index -> Subscript annotation <$> resolveExpression array <*> resolveExpression index
+
+resolveInitializer = \case
+  SingleInitializer expression -> SingleInitializer <$> resolveExpression expression
+  CompoundInitializer initializers -> CompoundInitializer <$> mapM resolveInitializer initializers
