@@ -8,6 +8,7 @@ where
 
 import           Control.Applicative  (Alternative (..), many)
 import           Control.Monad.Except (throwError)
+import           Data.Char            (ord)
 import           Data.Functor         (($>))
 import           Data.Int             (Int32, Int64)
 import           Data.Maybe           (fromMaybe)
@@ -110,6 +111,7 @@ parseCastExpression = peekTokens >>= \case
           , Token.Keyword Token.Int
           , Token.Keyword Token.Long
           , Token.Keyword Token.Double
+          , Token.Keyword Token.Char
           ] -> do
             ((typ, operand), span') <- withSpan $ do
               _ <- expect Token.OpenParens
@@ -141,6 +143,8 @@ parsePrimaryExpression = peekToken >>= \case
   Just (Token (Token.Identifier _) _ _) -> parseNameExpression
   Just (Token (Token.IntegerConstant _ _) _ _) -> parseConstant
   Just (Token (Token.FloatingPointConstant _) _ _) -> parseConstant
+  Just (Token (Token.CharacterConstant _) _ _) -> parseConstant
+  Just (Token (Token.String _) _ _) -> parseStringLiteral
   _ -> expect Token.OpenParens *> parseExpression <* expect Token.CloseParens
   where
     parseNameExpression = do
@@ -168,6 +172,8 @@ parsePrimaryExpression = peekToken >>= \case
           parseIntegerConstant (tokenSpan token) value suffix
         Just token@(Token (Token.FloatingPointConstant value) _ _) ->
           parseFloatingConstant (tokenSpan token) value
+        Just (Token (Token.CharacterConstant value) _ _) ->
+          consumeToken $> IntegerConstant (CInt (fromIntegral (ord value)))
         Just token ->
           throwError (unexpectedToken "<constant>" token)
 
@@ -189,6 +195,17 @@ parsePrimaryExpression = peekToken >>= \case
         parseFloatingConstant :: SourceSpan -> Double -> Parser Constant
         parseFloatingConstant _ value =
           consumeToken $> FloatingConstant (CDouble value)
+
+    parseStringLiteral :: Parser (Exp ParserPhase)
+    parseStringLiteral = do
+      (value, span') <- withSpan strings
+      pure (StringLiteral (ParsedNode span') value)
+      where
+        strings = peekToken >>= \case
+          Just (Token (Token.String value) _ _) -> do
+            _ <- consumeToken
+            (value <>) <$> strings
+          _ -> pure ""
 
 classifyIntegerConstant :: Integer -> Token.IntegerConstantSuffix -> Maybe Constant
 classifyIntegerConstant value (Token.IntegerConstantSuffix signedness rank) =
@@ -252,6 +269,7 @@ expressionSpan (Conditional annotation _ _ _) = parsedNodeSpan annotation
 expressionSpan (FunctionCall annotation _ _)  = parsedNodeSpan annotation
 expressionSpan (Cast annotation _ _)          = parsedNodeSpan annotation
 expressionSpan (Subscript annotation _ _)     = parsedNodeSpan annotation
+expressionSpan (StringLiteral annotation _)   = parsedNodeSpan annotation
 
 through :: SourceSpan -> SourceSpan -> SourceSpan
 through (SourceSpan start _) (SourceSpan _ end) = SourceSpan start end

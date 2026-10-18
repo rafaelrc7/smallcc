@@ -63,10 +63,14 @@ emitTopLevel (StaticVariable name global alignment constant) = do
       StaticAddress (Just target) -> (".data\n", ".quad " <> identifierText target <> "\n")
       StaticValue value -> case value of
         IntegerConstant (CInt 0)   -> (".bss\n", ".zero 4\n")
+        IntegerConstant (CC.CChar 0) -> (".bss\n", ".zero 1\n")
+        IntegerConstant (CC.CUChar 0) -> (".bss\n", ".zero 1\n")
         IntegerConstant (CUInt 0)  -> (".bss\n", ".zero 4\n")
         IntegerConstant (CLong 0)  -> (".bss\n", ".zero 8\n")
         IntegerConstant (CULong 0) -> (".bss\n", ".zero 8\n")
         IntegerConstant (CInt v)   -> (".data\n", ".long " <> number v <> "\n")
+        IntegerConstant (CC.CChar v) -> (".data\n", ".byte " <> number v <> "\n")
+        IntegerConstant (CC.CUChar v) -> (".data\n", ".byte " <> number v <> "\n")
         IntegerConstant (CUInt v)  -> (".data\n", ".long " <> number v <> "\n")
         IntegerConstant (CLong v)  -> (".data\n", ".quad " <> number v <> "\n")
         IntegerConstant (CULong v) -> (".data\n", ".quad " <> number v <> "\n")
@@ -82,6 +86,8 @@ emitTopLevel (StaticConstant label alignment (CC.FloatingConstant constant)) =
     alignmentDirective = ".balign " <> number (getAlignment alignment) <> "\n"
 emitTopLevel (StaticConstant _label (Alignment _alignment) (CC.IntegerConstant _value)) =
   error "floating-point static constant emission is not implemented"
+emitTopLevel (StaticString name value) =
+  tell (".section .rodata\n" <> identifierText name <> ":\n.byte " <> Text.intercalate ", " (map (number . fromEnum) (Text.unpack value <> "\0")) <> "\n")
 
 emitStaticInitializer :: StaticInitializer -> Text
 emitStaticInitializer initializer = case initializer of
@@ -90,6 +96,8 @@ emitStaticInitializer initializer = case initializer of
   StaticArray values -> Text.concat (map emitStaticInitializer values)
   StaticValue value -> case value of
     IntegerConstant (CInt v) -> ".long " <> number v <> "\n"
+    IntegerConstant (CC.CChar v) -> ".byte " <> number v <> "\n"
+    IntegerConstant (CC.CUChar v) -> ".byte " <> number v <> "\n"
     IntegerConstant (CUInt v) -> ".long " <> number v <> "\n"
     IntegerConstant (CLong v) -> ".quad " <> number v <> "\n"
     IntegerConstant (CULong v) -> ".quad " <> number v <> "\n"
@@ -100,8 +108,9 @@ emitInstruction instruction = case instruction of
     operation "mov" width [source, destination]
   Mov (FloatingFormat _) source destination ->
     operationFloat "movsd" source destination
-  Movsx src dst ->
-    tell "movslq " >> emitIntegerOperand Longword src >> tell ", " >> emitIntegerOperand Quadword dst
+  Movsx sourceWidth destinationWidth src dst ->
+    tell (signExtendMnemonic sourceWidth destinationWidth <> " ")
+      >> emitIntegerOperand sourceWidth src >> tell ", " >> emitIntegerOperand destinationWidth dst
   Lea source destination ->
     tell "leaq " >> emitMemoryOperand source >> tell ", " >> emitIntegerOperand Quadword destination
   Unary width operator operand ->
@@ -154,12 +163,25 @@ emitInstruction instruction = case instruction of
     tell ("call " <> identifierText name <> if S.member name functions then "" else "@PLT")
   Ret ->
     tell "movq %rbp, %rsp\npopq %rbp\nret"
-  MovZeroExtend _ _ ->
-    error "MovZeroExtend was not fixed"
+  MovZeroExtend sourceWidth destinationWidth src dst ->
+    tell (zeroExtendMnemonic sourceWidth destinationWidth <> " ")
+      >> emitIntegerOperand sourceWidth src >> tell ", " >> emitIntegerOperand destinationWidth dst
 
 operation :: Text -> Width -> [IntegerOperand] -> Emitter ()
 operation mnemonic width [left, right] = tell (mnemonic <> suffix width <> " ") >> emitIntegerOperand width left >> tell ", " >> emitIntegerOperand width right
 operation _ _ _ = error "Invalid call to operation"
+
+signExtendMnemonic :: Width -> Width -> Text
+signExtendMnemonic Byte Longword     = "movsbl"
+signExtendMnemonic Byte Quadword     = "movsbq"
+signExtendMnemonic Longword Quadword = "movslq"
+signExtendMnemonic source destination = error ("invalid sign extension: " <> show source <> " to " <> show destination)
+
+zeroExtendMnemonic :: Width -> Width -> Text
+zeroExtendMnemonic Byte Longword     = "movzbl"
+zeroExtendMnemonic Byte Quadword     = "movzbq"
+zeroExtendMnemonic Longword Quadword = "movl"
+zeroExtendMnemonic source destination = error ("invalid zero extension: " <> show source <> " to " <> show destination)
 
 operationFloat :: Text -> FloatingOperand -> FloatingOperand -> Emitter ()
 operationFloat mnemonic left right = do

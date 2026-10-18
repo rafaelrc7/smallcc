@@ -8,6 +8,7 @@ module Parser.Declarator
 where
 
 import           Control.Applicative (Alternative (..), many)
+import           Data.Char           (ord)
 import           Data.Functor        (($>))
 import           Language.C.Name     (Identifier)
 import           Language.C.Type     (CType (..))
@@ -88,6 +89,9 @@ parseArrayLength = peekToken >>= \case
   Just (Token.Token (Token.IntegerConstant arrayLength _) _ _) | arrayLength > 0 -> do
     _ <- consumeToken
     pure arrayLength
+  Just (Token.Token (Token.CharacterConstant character) _ _) -> do
+    _ <- consumeToken
+    pure (toInteger (ord character))
   _ -> empty
 
 parseAbstractDeclarator :: CType -> Parser CType

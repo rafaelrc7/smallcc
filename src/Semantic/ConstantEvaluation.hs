@@ -15,7 +15,8 @@ import           Language.C.Constant    (CFloatingConstant (..),
                                          integerConstantZip)
 import           Language.C.Source      (HasSourceSpan)
 import           Language.C.Syntax
-import           Language.C.Type        (CType (FloatingType, FunctionType, IntegerType, PointerType),
+import           Language.C.Type        (CType (CharacterType, FloatingType, FunctionType, IntegerType, PointerType),
+                                         CharacterKind (..),
                                          FloatingRank (DoubleRank),
                                          IntegerRank (IntRank, LongRank),
                                          Signedness (Signed, Unsigned))
@@ -34,6 +35,8 @@ evaluateConstant expression = case expression of
   Cast _ (IntegerType IntRank  Unsigned) expr -> castInteger CUInt <$> evaluateConstant expr
   Cast _ (IntegerType LongRank Signed)   expr -> castInteger CLong <$> evaluateConstant expr
   Cast _ (IntegerType LongRank Unsigned) expr -> castInteger CULong <$> evaluateConstant expr
+  Cast _ (CharacterType UnsignedCharacter) expr -> castInteger CUChar <$> evaluateConstant expr
+  Cast _ (CharacterType _) expr -> castInteger CChar <$> evaluateConstant expr
   Cast _ (FloatingType DoubleRank)       expr -> castDouble <$> evaluateConstant expr
   Cast annotation PointerType {} _       -> Left (semanticError annotation NotConstantExpression)
   Cast annotation (FunctionType _ _) _   -> Left (semanticError annotation NotConstantExpression)

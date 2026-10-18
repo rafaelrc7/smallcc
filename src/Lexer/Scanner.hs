@@ -77,6 +77,7 @@ scanToken =
   peekSymbol >>= \case
     Nothing -> err ReachedEOF
     Just '"' -> scanString
+    Just '\'' -> scanCharacter
     Just '#' -> scanLineMarker >> nextToken
     Just '(' -> consumeSymbol >> ret OpenParens
     Just ')' -> consumeSymbol >> ret CloseParens
@@ -320,8 +321,21 @@ scanString = expect '"' >> scanString' >>= ret . String
         >>= \case
           Nothing -> err MalformedToken
           Just '\\' -> T.cons <$> scanEscaped <*> scanString'
+          Just '\n' -> err MalformedToken
           Just '"' -> consumeSymbol >> return ""
           Just c -> consumeSymbol >> scanString' <&> T.cons c
+
+scanCharacter :: LexerMonad Token
+scanCharacter = do
+  expect '\''
+  value <- peekSymbol >>= \case
+    Nothing -> err MalformedToken
+    Just '\\' -> scanEscaped
+    Just '\n' -> err MalformedToken
+    Just '\'' -> err MalformedToken
+    Just char -> consumeSymbol >> pure char
+  expect '\''
+  ret (CharacterConstant value)
 
 scanEscaped :: LexerMonad Char
 scanEscaped =

@@ -131,6 +131,7 @@ data Exp p
   | Conditional (XConditional p) (Exp p) (Exp p) (Exp p)
   | FunctionCall (XFunctionCall p) Identifier [Exp p]
   | Subscript (XSubscript p) (Exp p) (Exp p)
+  | StringLiteral (XStringLiteral p) Text
 
 deriving instance (Forall Show p) => Show (Exp p)
 deriving instance (Forall Eq p) => Eq (Exp p)
@@ -249,10 +250,11 @@ data ExtensionPoint
   | AtVarDecl
   | AtFunctionCall
   | AtSubscript
+  | AtStringLiteral
 
 type family X (p :: Type) (point :: ExtensionPoint) :: Type
 
-type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p), c (XSubscript p))
+type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p), c (XSubscript p), c (XStringLiteral p))
 
 type XExpression p = X p 'AtExpression
 type XCompound p = X p 'AtCompound
@@ -281,6 +283,7 @@ type XVarDecl p = X p 'AtVarDecl
 type XFunDecl p = X p 'AtFunDecl
 type XFunctionCall p = X p 'AtFunctionCall
 type XSubscript p = X p 'AtSubscript
+type XStringLiteral p = X p 'AtStringLiteral
 
 -- PrettyPrinter Instance --
 
@@ -368,6 +371,7 @@ instance PrettyPrinter (Exp p) where
   pretty (Conditional _ cond exp1 exp2) = "(" <> pretty cond <> " ? " <> pretty exp1 <> " : " <> pretty exp2 <> ")"
   pretty (FunctionCall _ name args) = identifierText name <> "(" <> T.intercalate ", " (map pretty args) <> ")"
   pretty (Subscript _ array index) = pretty array <> "[" <> pretty index <> "]"
+  pretty (StringLiteral _ value) = "\"" <> value <> "\""
   pretty (Cast _ typ expr) = "(" <> pretty typ <> ")" <> pretty expr
 
 instance PrettyPrinter UnaryOperator where

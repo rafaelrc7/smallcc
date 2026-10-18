@@ -1,5 +1,6 @@
 module Tacky.IR where
 
+import           Data.Text           (Text)
 import           Language.C.Constant (Constant)
 import           Language.C.Name     (Identifier, LabelName)
 import           Tacky.Symbol        (SymbolTable, ValueName)
@@ -19,6 +20,7 @@ data TopLevel
         staticVarIsGlobal :: Bool,
         staticVarInit     :: Initializer
       }
+  | StaticString Identifier Text
   deriving (Show)
 
 data Initializer

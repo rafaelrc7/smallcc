@@ -10,7 +10,8 @@ import           Data.Functor         (($>))
 import           Data.List            (sort)
 import           Language.C.Source    (SourceSpan)
 import           Language.C.Syntax    (StorageClass (..))
-import           Language.C.Type      (CType (..), FloatingRank (DoubleRank),
+import           Language.C.Type      (CType (..), CharacterKind (..),
+                                       FloatingRank (DoubleRank),
                                        IntegerRank (..), Signedness (..))
 import qualified Lexer.Token          as Token
 import           Parser.Core          (Parser, currentSpan, expect)
@@ -27,6 +28,7 @@ data TypeSpecifier
   | LongSpecifier
   | IntSpecifier
   | DoubleSpecifier
+  | CharSpecifier
   deriving (Show, Eq, Ord)
 
 parseTypeSpecifier :: Parser TypeSpecifier
@@ -36,6 +38,7 @@ parseTypeSpecifier =
   <|> (expect (Token.Keyword Token.Signed)   $> SignedSpecifier)
   <|> (expect (Token.Keyword Token.Unsigned) $> UnsignedSpecifier)
   <|> (expect (Token.Keyword Token.Double)   $> DoubleSpecifier)
+  <|> (expect (Token.Keyword Token.Char)     $> CharSpecifier)
 
 parseStorageSpecifier :: Parser StorageClass
 parseStorageSpecifier =
@@ -88,6 +91,10 @@ normalizeType _ [UnsignedSpecifier, LongSpecifier, IntSpecifier] = return $ Inte
 -- Floating types
 ---- double
 normalizeType _ [DoubleSpecifier] = return $ FloatingType DoubleRank
+
+normalizeType _ [CharSpecifier] = pure (CharacterType PlainCharacter)
+normalizeType _ [SignedSpecifier, CharSpecifier] = pure (CharacterType SignedCharacter)
+normalizeType _ [UnsignedSpecifier, CharSpecifier] = pure (CharacterType UnsignedCharacter)
 
 normalizeType span' _ = throwError (parserDiagnostic (Just span') InvalidTypeSpecifier)
 

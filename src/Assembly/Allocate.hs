@@ -36,6 +36,8 @@ allocate (Program topLevels) = mapM allocateTopLevel topLevels
       pure (AllocatedTopLevel topLevel 0)
     allocateTopLevel topLevel@StaticConstant {} =
       pure (AllocatedTopLevel topLevel 0)
+    allocateTopLevel topLevel@StaticString {} =
+      pure (AllocatedTopLevel topLevel 0)
     allocateTopLevel (Function name global instructions) = do
       (instructions', (_, finalOffset)) <- runStateT (mapM allocateInstruction instructions) (M.empty, 0)
       pure (AllocatedTopLevel (Function name global instructions') (abs (getStackOffset finalOffset)))
@@ -43,8 +45,8 @@ allocate (Program topLevels) = mapM allocateTopLevel topLevels
     allocateInstruction :: Instruction -> Allocator Instruction
     allocateInstruction instruction = case instruction of
       Mov format source destination -> Mov format <$> allocateOperand source <*> allocateOperand destination
-      Movsx source destination -> Movsx <$> allocateOperand source <*> allocateOperand destination
-      MovZeroExtend src dst -> MovZeroExtend <$> allocateOperand src <*> allocateOperand dst
+      Movsx sourceWidth destinationWidth source destination -> Movsx sourceWidth destinationWidth <$> allocateOperand source <*> allocateOperand destination
+      MovZeroExtend sourceWidth destinationWidth src dst -> MovZeroExtend sourceWidth destinationWidth <$> allocateOperand src <*> allocateOperand dst
       Lea source destination -> Lea <$> allocateMemoryOperand source <*> allocateOperand destination
       Cvttsd2si width src dst -> Cvttsd2si width <$> allocateOperand src <*> allocateOperand dst
       Cvtsi2sd width src dst -> Cvtsi2sd width <$> allocateOperand src <*> allocateOperand dst

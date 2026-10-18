@@ -14,11 +14,12 @@ import qualified Data.Text                  as T
 import           Language.C.Annotation      (HasOperationType (getOperationType),
                                              HasType (getType))
 import qualified Language.C.Constant        as CC
-import           Language.C.Name            (Identifier, LabelName (..),
+import           Language.C.Name            (Identifier (..), LabelName (..),
                                              TemporaryId (..), UniqueId (..),
                                              identifierText)
 import qualified Language.C.Syntax          as C
-import           Language.C.Type            (CType (ArrayType, FloatingType, FunctionType, IntegerType, PointerType),
+import           Language.C.Type            (CType (ArrayType, CharacterType, FloatingType, FunctionType, IntegerType, PointerType),
+                                             CharacterKind (..),
                                              FloatingRank (..),
                                              IntegerRank (..), Signedness (..),
                                              TypeSize (..), typeSize)
@@ -35,7 +36,8 @@ data LowerState = LowerState
     nextTemporary   :: Natural,
     nextLabel       :: Natural,
     symbols         :: SymbolTable,
-    instructions    :: [Instruction]
+    instructions    :: [Instruction],
+    stringConstants :: [(Identifier, Text)]
   }
 
 type Lower = State LowerState
@@ -43,7 +45,7 @@ type Lower = State LowerState
 lowerProgram :: LowerablePhase p => Semantic.SymbolTable -> C.Program p -> TackyResult
 lowerProgram semanticSymbols (C.Program declarations) =
   TackyResult
-    (Program (map fst lowered ++ lowerStaticVariables initialSymbols))
+    (Program (map fst lowered ++ concatMap (map (uncurry StaticString) . stringConstants . snd) lowered ++ lowerStaticVariables initialSymbols))
     finalSymbols
   where
     initialSymbols = convertSymbols semanticSymbols
@@ -64,7 +66,7 @@ lowerFunction _ (C.FunctionDeclaration _ _ _ Nothing _) = Nothing
 lowerFunction table (C.FunctionDeclaration annotation name parameters (Just body) _) =
   Just (Function name global parameters (instructions state), state)
   where
-    initial = LowerState name 1 1 table []
+    initial = LowerState name 1 1 table [] []
     state = execState (lowerBlock body >> lowerDefaultReturn annotation) initial
     global = case Map.lookup (NamedValue name) table of
       Just (Symbol _ (FunctionAttributes _ value)) -> value
@@ -118,6 +120,7 @@ lowerStaticVariables = mapMaybe lower . Map.toList
       Tentative     ->
         Just . StaticVariable name global $ case typ of
           (IntegerType rank signedness) -> ConstantInitializer (CC.integerConstant rank signedness 0)
+          CharacterType kind -> case CC.zeroConstant (CharacterType kind) of Just value -> ConstantInitializer value; Nothing -> error "unreachable"
           (FloatingType rank)           -> ConstantInitializer (CC.floatingConstant rank 0.0)
           PointerType {}                -> PointerInitializer Nothing
           ArrayType element count       -> ArrayInitializer (replicate (fromInteger count) (zero element))
@@ -132,6 +135,7 @@ lowerStaticVariables = mapMaybe lower . Map.toList
     toInitializer NoInitializer = error "TACKY invariant violated: nested absent initializer"
     zero element = case element of
       IntegerType rank signedness -> ConstantInitializer (CC.integerConstant rank signedness 0)
+      CharacterType kind -> case CC.zeroConstant (CharacterType kind) of Just value -> ConstantInitializer value; Nothing -> error "unreachable"
       FloatingType rank -> ConstantInitializer (CC.floatingConstant rank 0)
       PointerType {} -> PointerInitializer Nothing
       ArrayType child count -> ArrayInitializer (replicate (fromInteger count) (zero child))
@@ -280,6 +284,9 @@ lowerForInit initial = case initial of
 
 lowerExpression :: LowerablePhase p => C.Exp p -> Lower Value
 lowerExpression expression = case expression of
+  C.StringLiteral annotation _ -> do
+    source <- lowerLValue expression
+    loadLValue (getType annotation) source
   C.Constant _ value -> pure (Constant value)
   C.Cast _ targetType expr | ArrayType _ _ <- expressionType expr -> do
     source <- lowerLValue expr
@@ -391,6 +398,17 @@ data LoweredLValue
 lowerLValue :: LowerablePhase p => C.Exp p -> Lower LoweredLValue
 lowerLValue expression = case expression of
   C.Var _ name -> pure (Direct (Variable (NamedValue name)))
+  C.StringLiteral annotation value -> do
+    unique <- gets nextLabel
+    function <- gets currentFunction
+    let name = Identifier (identifierText function <> ".string_constant." <> T.pack (show unique))
+        typ = getType annotation
+    modify' $ \state -> state
+      { nextLabel = unique + 1
+      , stringConstants = (name, value) : stringConstants state
+      , symbols = Map.insert (NamedValue name) (Symbol typ (StaticAttributes NoInitializer False)) (symbols state)
+      }
+    pure (Direct (Variable (NamedValue name)))
   C.Unary _ C.Dereference pointer -> Indirect <$> lowerExpression pointer
   C.Subscript annotation array index -> do
     arrayValue <- lowerExpression array
@@ -552,6 +570,7 @@ pointeeSize typ = case typeSize typ of
 
 expressionType :: LowerablePhase p => C.Exp p -> CType
 expressionType expression = case expression of
+  C.StringLiteral annotation _   -> getType annotation
   C.Constant annotation _        -> getType annotation
   C.Var annotation _             -> getType annotation
   C.Cast annotation _ _          -> getType annotation
@@ -580,6 +599,15 @@ convertValue targetType src = do
     else do
       dst <- newTemporary targetType
       case (srcType, targetType) of
+        (CharacterType _, CharacterType _) -> emit (Copy src dst)
+        (IntegerType _ _, CharacterType _) -> emit (Truncate src dst)
+        (CharacterType UnsignedCharacter, IntegerType _ _) -> emit (ZeroExtend src dst)
+        (CharacterType _, IntegerType _ _) -> emit (SignExtend src dst)
+        (CharacterType kind, FloatingType DoubleRank) -> do
+          promoted <- convertValue (IntegerType IntRank (if kind == UnsignedCharacter then Unsigned else Signed)) src
+          case kind of
+            UnsignedCharacter -> emit (UIntToDouble promoted dst)
+            _                 -> emit (IntToDouble promoted dst)
         -- Int to Int
         (IntegerType srcRank _, IntegerType targetRank _)
           | srcRank == targetRank ->
@@ -602,12 +630,17 @@ convertValue targetType src = do
           emit (ZeroExtend src dst)
         (IntegerType LongRank _, PointerType _) ->
           emit (Copy src dst)
+        (CharacterType _, PointerType _) -> do
+          promoted <- convertValue (IntegerType IntRank Signed) src
+          emit (SignExtend promoted dst)
 
         -- Pointer to Integer
         (PointerType _, IntegerType IntRank _) ->
           emit (Truncate src dst)
         (PointerType _, IntegerType LongRank _) ->
           emit (Copy src dst)
+        (PointerType _, CharacterType _) ->
+          emit (Truncate src dst)
 
         -- Floating to Floating
         (FloatingType DoubleRank, FloatingType DoubleRank) ->
@@ -618,6 +651,10 @@ convertValue targetType src = do
           emit $ DoubleToInt src dst
         (FloatingType DoubleRank, IntegerType _ Unsigned) ->
           emit $ DoubleToUInt src dst
+
+        (FloatingType DoubleRank, CharacterType _) -> do
+          integer <- convertValue (IntegerType IntRank Signed) src
+          emit (Truncate integer dst)
 
         -- Int to Floating
         (IntegerType _ Signed, FloatingType DoubleRank) ->

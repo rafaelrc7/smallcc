@@ -4,6 +4,7 @@
 module Language.C.Type
   ( CType (..),
     IntegerRank (..),
+    CharacterKind (..),
     FloatingRank(..),
     Signedness (..),
     TypeSize (..),
@@ -24,6 +25,7 @@ import           Pretty    (PrettyPrinter (..))
 
 data CType
   = IntegerType IntegerRank Signedness
+  | CharacterType CharacterKind
   | FloatingType FloatingRank
   | PointerType CType
   | ArrayType CType Integer
@@ -40,6 +42,9 @@ data IntegerRank
   | LongRank
   deriving (Show, Eq, Ord, Enum, Bounded)
 
+data CharacterKind = PlainCharacter | SignedCharacter | UnsignedCharacter
+  deriving (Show, Eq, Ord)
+
 data FloatingRank
   = DoubleRank
   deriving (Show, Eq, Ord, Enum, Bounded)
@@ -53,6 +58,9 @@ instance PrettyPrinter CType where
   pretty (IntegerType IntRank Unsigned)  = "unsigned int"
   pretty (IntegerType LongRank Signed)   = "long int"
   pretty (IntegerType LongRank Unsigned) = "unsigned long int"
+  pretty (CharacterType PlainCharacter) = "char"
+  pretty (CharacterType SignedCharacter) = "signed char"
+  pretty (CharacterType UnsignedCharacter) = "unsigned char"
   pretty (FloatingType DoubleRank)       = "double"
   pretty (PointerType typ)               = pretty typ <> "*"
   pretty (ArrayType typ arrayLength)     = pretty typ <> "[" <> pretty arrayLength <> "]"
@@ -62,6 +70,7 @@ instance PrettyPrinter CType where
 typeSize :: CType -> Maybe TypeSize
 typeSize (IntegerType IntRank _)   = Just (TypeSize 4)
 typeSize (IntegerType LongRank _)  = Just (TypeSize 8)
+typeSize CharacterType {} = Just (TypeSize 1)
 typeSize (FloatingType DoubleRank) = Just (TypeSize 8)
 typeSize PointerType {}            = Just (TypeSize 8)
 typeSize (ArrayType typ arrayLength) = do
@@ -70,14 +79,17 @@ typeSize (ArrayType typ arrayLength) = do
 typeSize FunctionType {}           = Nothing
 
 typeSignedness :: CType -> Maybe Signedness
-typeSignedness (IntegerType _ signedness) = Just signedness
-typeSignedness (FloatingType _)           = Nothing
-typeSignedness PointerType {}             = Nothing
-typeSignedness ArrayType {}               = Nothing
-typeSignedness FunctionType {}            = Nothing
+typeSignedness (IntegerType _ signedness)        = Just signedness
+typeSignedness (CharacterType UnsignedCharacter) = Just Unsigned
+typeSignedness CharacterType {}                  = Just Signed
+typeSignedness (FloatingType _)                  = Nothing
+typeSignedness PointerType {}                    = Nothing
+typeSignedness ArrayType {}                      = Nothing
+typeSignedness FunctionType {}                   = Nothing
 
 isIntegerType :: CType -> Bool
 isIntegerType (IntegerType _ _) = True
+isIntegerType CharacterType {}  = True
 isIntegerType _                 = False
 
 isFloatingType :: CType -> Bool
@@ -101,6 +113,11 @@ isScalarType typ = isNumberType typ || isPointerType typ
 getCommonType :: CType -> CType -> Maybe CType
 getCommonType typ1 typ2 | typ1 == typ2 =
   Just typ1
+getCommonType CharacterType {} CharacterType {} = Just (IntegerType IntRank Signed)
+getCommonType CharacterType {} integer@IntegerType {} = Just integer
+getCommonType integer@IntegerType {} CharacterType {} = Just integer
+getCommonType CharacterType {} floating@FloatingType {} = Just floating
+getCommonType floating@FloatingType {} CharacterType {} = Just floating
 getCommonType typ@(FloatingType _) (IntegerType _ _) =
   Just typ
 getCommonType (IntegerType _ _) typ@(FloatingType _) =

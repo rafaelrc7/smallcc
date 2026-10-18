@@ -134,6 +134,7 @@ resolveExpression expression = case expression of
   FunctionCall annotation name arguments -> FunctionCall annotation name <$> mapM resolveExpression arguments
   Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr
   Subscript annotation array index -> Subscript annotation <$> resolveExpression array <*> resolveExpression index
+  StringLiteral annotation value -> pure (StringLiteral annotation value)
 
 resolveInitializer = \case
   SingleInitializer expression -> SingleInitializer <$> resolveExpression expression

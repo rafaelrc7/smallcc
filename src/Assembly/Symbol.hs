@@ -1,12 +1,14 @@
 module Assembly.Symbol where
 
 import           Assembly.IR     (FloatingFormat (DoubleFormat),
-                                  IntegerFormat (Int32, Int64), ObjectType (..))
+                                  IntegerFormat (Int32, Int64, Int8),
+                                  ObjectType (..))
 import           Data.Map        (Map)
 import qualified Data.Map        as M
-import           Language.C.Type (CType (ArrayType, FloatingType, FunctionType, IntegerType, PointerType),
-                                  FloatingRank (DoubleRank),
-                                  IntegerRank (IntRank, LongRank))
+import           Language.C.Type (CType (ArrayType, CharacterType, FloatingType, FunctionType, IntegerType, PointerType),
+                                  CharacterKind (..), FloatingRank (DoubleRank),
+                                  IntegerRank (IntRank, LongRank),
+                                  Signedness (..))
 import qualified Tacky.Symbol    as T
 
 type SymbolTable = Map T.ValueName Symbol
@@ -65,6 +67,9 @@ objectTypeFromCType (IntegerType rank signedness) =
   Just . IntegerObject $ case rank of
     IntRank  -> Int32 signedness
     LongRank -> Int64 signedness
+objectTypeFromCType (CharacterType kind) = Just . IntegerObject $ Int8 $ case kind of
+  UnsignedCharacter -> Unsigned
+  _                 -> Signed
 objectTypeFromCType (FloatingType DoubleRank) =
   Just (FloatingObject DoubleFormat)
 objectTypeFromCType PointerType {} =

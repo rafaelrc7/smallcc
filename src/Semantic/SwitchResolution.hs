@@ -137,6 +137,7 @@ resolveExpression expression = case expression of
   FunctionCall annotation name arguments -> FunctionCall annotation name <$> mapM resolveExpression arguments
   Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr
   Subscript annotation array index -> Subscript annotation <$> resolveExpression array <*> resolveExpression index
+  StringLiteral annotation value -> pure (StringLiteral annotation value)
 
 switchExpressionAnnotation :: Exp TypeChecked -> Typed ParsedNode
 switchExpressionAnnotation (Constant annotation _) = annotation
@@ -149,6 +150,7 @@ switchExpressionAnnotation (Assignment annotation _ _ _) =
 switchExpressionAnnotation (Conditional annotation _ _ _) = annotation
 switchExpressionAnnotation (FunctionCall annotation _ _) = annotation
 switchExpressionAnnotation (Subscript annotation _ _) = annotation
+switchExpressionAnnotation (StringLiteral annotation _) = annotation
 
 normalizeCaseConstant :: CType -> Constant -> Constant
 normalizeCaseConstant (IntegerType IntRank Signed) (IntegerConstant constant) =

@@ -67,6 +67,8 @@ generateTopLevel (Tacky.StaticVariable name _ initial) = do
       Tacky.PointerInitializer value -> StaticAddress value
       Tacky.ArrayInitializer values -> StaticArray (map staticInitializer values)
 
+generateTopLevel (Tacky.StaticString name value) = pure (StaticString name value)
+
 generateStaticFloatingConstants :: AssemblyGenerator [TopLevel]
 generateStaticFloatingConstants = do
   constants <- getFloatingStaticConstants
@@ -107,11 +109,17 @@ generateInstruction instruction = case instruction of
   Tacky.JumpIfNotZero value label -> generateJumpIfNotZero value label
   Tacky.Label label -> pure [Label label]
   Tacky.FunCall name arguments destination -> generateCall name arguments destination
-  Tacky.SignExtend source destination -> pure . pure =<< (Movsx <$> integerValueOperand source <*> integerValueOperand destination)
+  Tacky.SignExtend source destination -> do
+    sourceWidth <- valueWidth source
+    destinationWidth <- valueWidth destination
+    pure . pure =<< (Movsx sourceWidth destinationWidth <$> integerValueOperand source <*> integerValueOperand destination)
   Tacky.Truncate source destination -> do
     width <- valueWidth destination
     pure . pure =<< (Mov (IntegerFormat width) <$> integerValueOperand source <*> integerValueOperand destination)
-  Tacky.ZeroExtend source destination -> pure . pure =<< (MovZeroExtend <$> integerValueOperand source <*> integerValueOperand destination)
+  Tacky.ZeroExtend source destination -> do
+    sourceWidth <- valueWidth source
+    destinationWidth <- valueWidth destination
+    pure . pure =<< (MovZeroExtend sourceWidth destinationWidth <$> integerValueOperand source <*> integerValueOperand destination)
   Tacky.DoubleToInt source destination -> generateDoubleToSigned source destination
   Tacky.DoubleToUInt source destination -> generateDoubleToUnsigned source destination
   Tacky.IntToDouble source destination -> generateSignedToDouble source destination
@@ -203,8 +211,8 @@ generatePointerOffset operation pointer index scale destination = do
   signedness <- valueSignedness index
   let extend = case (indexWidth, signedness) of
         (Quadword, _) -> [Mov (IntegerFormat Quadword) indexOperand (Reg R10)]
-        (_, Signed)   -> [Movsx indexOperand (Reg R10)]
-        (_, Unsigned) -> [MovZeroExtend indexOperand (Reg R10)]
+        (_, Signed)   -> [Movsx indexWidth Quadword indexOperand (Reg R10)]
+        (_, Unsigned) -> [MovZeroExtend indexWidth Quadword indexOperand (Reg R10)]
       scaleInstruction | scale == 1 = []
                        | otherwise = [Binary (IntegerFormat Quadword) Mult (Imm scale) (Reg R10)]
   pure ([Mov (IntegerFormat Quadword) pointerOperand destinationOperand] <> extend <> scaleInstruction <> [Binary (IntegerFormat Quadword) operation (Reg R10) destinationOperand])
@@ -418,7 +426,7 @@ generateUnsignedToDouble source destination = do
   sourceOperand <- integerValueOperand source
   destinationOperand <- floatingValueOperand destination
   case width of
-    Longword -> pure [MovZeroExtend sourceOperand (Reg R10), Cvtsi2sd Quadword (Reg R10) destinationOperand]
+    Longword -> pure [MovZeroExtend Longword Quadword sourceOperand (Reg R10), Cvtsi2sd Quadword (Reg R10) destinationOperand]
     Quadword -> pure
       [ Mov (IntegerFormat Quadword) sourceOperand (Reg R10), Mov (IntegerFormat Quadword) sourceOperand (Reg R11)
       , Binary (IntegerFormat Quadword) LogicalShiftRight (Imm 1) (Reg R10), Binary (IntegerFormat Quadword) And (Imm 1) (Reg R11)

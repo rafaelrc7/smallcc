@@ -109,6 +109,7 @@ startsDeclaration = peekToken >>= \case
           , Token.Int
           , Token.Long
           , Token.Double
+          , Token.Char
           , Token.Static
           , Token.Extern
           ])

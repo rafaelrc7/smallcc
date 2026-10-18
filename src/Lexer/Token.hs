@@ -5,6 +5,7 @@
 module Lexer.Token where
 
 import           Data.Text         (Text)
+import qualified Data.Text         as T
 import qualified Language.C.Name   as Name
 import           Language.C.Source (HasSourceSpan (..), SourcePosition,
                                     SourceSpan (..), advancePosition)
@@ -30,6 +31,7 @@ data TokenType
   | IntegerConstant Integer IntegerConstantSuffix
   | FloatingPointConstant Double
   | String Text
+  | CharacterConstant Char
   | OpenParens
   | CloseParens
   | OpenBrace
@@ -87,6 +89,7 @@ data Keyword
   | Signed
   | Unsigned
   | Double
+  | Char
   | Void
   | Return
   | If
@@ -116,6 +119,7 @@ scanKeyword "long"     = Just Long
 scanKeyword "signed"   = Just Signed
 scanKeyword "unsigned" = Just Unsigned
 scanKeyword "double"   = Just Double
+scanKeyword "char"     = Just Char
 scanKeyword "void"     = Just Void
 scanKeyword "return"   = Just Return
 scanKeyword "if"       = Just If
@@ -140,6 +144,7 @@ instance PrettyPrinter TokenType where
   pretty (IntegerConstant val suffix) = pretty val <> pretty suffix
   pretty (FloatingPointConstant val)  = pretty val
   pretty (String s)                   = "\"" <> s <> "\""
+  pretty (CharacterConstant c)        = "'" <> T.singleton c <> "'"
   pretty OpenParens                   = "("
   pretty CloseParens                  = ")"
   pretty OpenBrace                    = "{"
@@ -205,6 +210,7 @@ instance PrettyPrinter Keyword where
   pretty Signed   = "signed"
   pretty Unsigned = "unsigned"
   pretty Double   = "double"
+  pretty Char     = "char"
   pretty Void     = "void"
   pretty Return   = "return"
   pretty If       = "if"

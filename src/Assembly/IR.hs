@@ -5,6 +5,7 @@
 
 module Assembly.IR where
 
+import           Data.Text           (Text)
 import           Language.C.Constant (Constant)
 import           Language.C.Name     (Identifier, LabelName)
 import           Language.C.Type     (Signedness)
@@ -24,7 +25,8 @@ data ObjectType
   deriving (Show, Eq, Ord)
 
 data IntegerFormat
-  = Int32 Signedness
+  = Int8 Signedness
+  | Int32 Signedness
   | Int64 Signedness
   deriving (Show, Eq, Ord)
 
@@ -47,6 +49,7 @@ data TopLevel
   = Function Identifier Bool [Instruction]
   | StaticVariable Identifier Bool Alignment StaticInitializer
   | StaticConstant Identifier Alignment Constant
+  | StaticString Identifier Text
   deriving (Show)
 
 data StaticInitializer
@@ -57,8 +60,11 @@ data StaticInitializer
 
 data Instruction where
   Mov :: OperandFormat operand -> Operand operand -> Operand operand -> Instruction
-  Movsx :: IntegerOperand -> IntegerOperand -> Instruction
-  MovZeroExtend :: IntegerOperand -> IntegerOperand -> Instruction
+  -- The widths are explicit: extending a byte to an int is different from
+  -- extending an int to a long, and neither can be inferred from a memory
+  -- operand alone.
+  Movsx :: Width -> Width -> IntegerOperand -> IntegerOperand -> Instruction
+  MovZeroExtend :: Width -> Width -> IntegerOperand -> IntegerOperand -> Instruction
   Lea :: MemoryOperand -> IntegerOperand -> Instruction
   Cvttsd2si :: Width -> FloatingOperand -> IntegerOperand -> Instruction
   Cvtsi2sd :: Width -> IntegerOperand -> FloatingOperand -> Instruction
@@ -181,10 +187,12 @@ isImmediateOperand (Imm _) = True
 isImmediateOperand _       = False
 
 integerFormatWidth :: IntegerFormat -> Width
+integerFormatWidth Int8 {}  = Byte
 integerFormatWidth Int32 {} = Longword
 integerFormatWidth Int64 {} = Quadword
 
 integerFormatSignedness :: IntegerFormat -> Signedness
+integerFormatSignedness (Int8 signedness)  = signedness
 integerFormatSignedness (Int32 signedness) = signedness
 integerFormatSignedness (Int64 signedness) = signedness
 

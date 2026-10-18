@@ -13,12 +13,14 @@ import           Control.Monad               (unless, void, when, zipWithM)
 import           Control.Monad.Except        (Except, MonadError (throwError),
                                               runExcept)
 import           Control.Monad.State.Strict  (StateT, gets, modify', runStateT)
+import           Data.Char                   (ord)
 import qualified Data.Map                    as Map
 import           Data.Maybe                  (fromMaybe, isJust)
+import qualified Data.Text                   as Text
 import           Language.C.Annotation       (HasType (getType), Typed (..),
                                               TypedAssignment (..),
                                               ValueCategory (..))
-import           Language.C.Constant         (CIntegerConstant (CInt),
+import           Language.C.Constant         (CIntegerConstant (CChar, CInt, CUChar),
                                               Constant (..), constantInteger,
                                               constantType, zeroConstant)
 import           Language.C.Name             (Identifier)
@@ -34,11 +36,11 @@ import           Language.C.Syntax           (AssignmentOperator (..),
                                               UnaryOperator (..),
                                               UnlabeledStatement (..),
                                               VarDeclaration (..))
-import           Language.C.Type             (CType (..), IntegerRank (..),
-                                              Signedness (..), getCommonType,
-                                              isArrayType, isIntegerType,
-                                              isNumberType, isPointerType,
-                                              isScalarType)
+import           Language.C.Type             (CType (..), CharacterKind (..),
+                                              IntegerRank (..), Signedness (..),
+                                              getCommonType, isArrayType,
+                                              isIntegerType, isNumberType,
+                                              isPointerType, isScalarType)
 import           Parser.Phase                (ParsedDeclaration (parsedDeclarationType),
                                               ParsedNode)
 import           Semantic.ConstantEvaluation (evaluateConstant)
@@ -342,6 +344,9 @@ checkExpressionRaw expression = case expression of
       FunctionType {} -> throwError (semanticError annotation FunctionUsedAsVariable)
       _ -> pure $ Var annotation' name
 
+  StringLiteral annotation value ->
+    pure (StringLiteral (Typed annotation (ArrayType (CharacterType PlainCharacter) (toInteger (Text.length value) + 1)) LValue) value)
+
   Unary annotation Negate operand -> do
     operand' <- checkNumber operand
     let typ = getExpressionType operand'
@@ -370,8 +375,10 @@ checkExpressionRaw expression = case expression of
   Binary annotation operator exp1 exp2 -> do
     if
       | operator `elem` [Add, Subtract] -> do
-          exp1' <- checkExpression exp1
-          exp2' <- checkExpression exp2
+          -- Addition and subtraction apply the integer promotions before
+          -- selecting either arithmetic or pointer arithmetic.
+          exp1' <- checkExpression exp1 >>= promoteCharacter
+          exp2' <- checkExpression exp2 >>= promoteCharacter
           pointerArithmetic exp1' exp2'
       | operator `elem` [Multiply, Divide] -> do
           exp1' <- checkNumber exp1
@@ -545,13 +552,18 @@ assertScalar :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
 assertScalar = assertType isScalarType
 
 checkNumber :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
-checkNumber expr = checkExpression expr >>= assertNumber
+checkNumber expr = checkExpression expr >>= promoteCharacter >>= assertNumber
 
 assertNumber :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
 assertNumber = assertType isNumberType
 
 checkInteger :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
-checkInteger expr = checkExpression expr >>= assertInteger
+checkInteger expr = checkExpression expr >>= promoteCharacter >>= assertInteger
+
+promoteCharacter :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
+promoteCharacter expression = case getExpressionType expression of
+  CharacterType _ -> convertTo (IntegerType IntRank Signed) expression
+  _               -> pure expression
 
 assertInteger :: Exp TypeChecked -> TypeChecker (Exp TypeChecked)
 assertInteger = assertType isIntegerType
@@ -588,6 +600,17 @@ decayArray expression = case getExpressionType expression of
 
 checkInitializer :: CType -> Initializer ControlFlowResolved -> TypeChecker (Initializer TypeChecked)
 checkInitializer declared initializer = case initializer of
+  -- A string literal initializes an array of plain chars directly.  It is not
+  -- an ordinary expression conversion: checking the expression would decay
+  -- the array to a pointer before we could distribute its bytes.
+  SingleInitializer expression@(StringLiteral annotation value) -> case declared of
+    ArrayType (CharacterType characterKind) count
+      | toInteger (Text.length value) > count ->
+          throwError (semanticError annotation IncompatibleTypes)
+      | otherwise ->
+          pure . CompoundInitializer . map (characterInitializer annotation characterKind) $
+            Text.unpack (if toInteger (Text.length value) == count then value else Text.snoc value '\0')
+    _ -> SingleInitializer <$> (checkExpression expression >>= convertTo declared)
   SingleInitializer expression -> SingleInitializer <$> (checkExpression expression >>= convertTo declared)
   CompoundInitializer initializers -> case declared of
     ArrayType element arrayLength -> do
@@ -601,9 +624,17 @@ checkInitializer declared initializer = case initializer of
       throwError (semanticError (typedExpressionAnnotation checked) IncompatibleTypes)
     initializerTypeError (CompoundInitializer nested : _) = initializerTypeError nested
 
+    characterInitializer annotation characterKind character =
+      SingleInitializer (Constant (Typed annotation (CharacterType characterKind) RValue)
+        (IntegerConstant (characterConstant characterKind (ord character))))
+
+    characterConstant UnsignedCharacter = CUChar . fromInteger . toInteger
+    characterConstant _                 = CChar . fromInteger . toInteger
+
 canImplicitlyConvert :: CType -> Exp TypeChecked -> Bool
 canImplicitlyConvert target expr
   | isNumberType target && isNumberType source = True
+  | target == source && isPointerType target = True
   | isPointerType target && isNullPointerConstant expr = True
   | otherwise = False
   where
@@ -668,3 +699,4 @@ typedExpressionAnnotation expression = case expression of
   Conditional annotation _ _ _ -> annotation
   FunctionCall annotation _ _  -> annotation
   Subscript annotation _ _     -> annotation
+  StringLiteral annotation _   -> annotation

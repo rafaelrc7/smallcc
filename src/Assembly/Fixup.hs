@@ -10,7 +10,7 @@ import           Assembly.IR       (BinaryOperator (LogicalShiftLeft, LogicalShi
                                     Operand (Imm, Reg, XMM),
                                     OperandFormat (FloatingFormat, IntegerFormat),
                                     Program (..),
-                                    TopLevel (Function, StaticConstant, StaticVariable),
+                                    TopLevel (Function, StaticConstant, StaticString, StaticVariable),
                                     Width (Byte, Longword, Quadword),
                                     XMMRegister (XMM14, XMM15), isMemoryOperand)
 import           Data.Int          (Int32)
@@ -20,6 +20,7 @@ fixup = Program . map fixTopLevel
   where
     fixTopLevel (AllocatedTopLevel topLevel@StaticVariable {} _) = topLevel
     fixTopLevel (AllocatedTopLevel topLevel@StaticConstant {} _) = topLevel
+    fixTopLevel (AllocatedTopLevel topLevel@StaticString {} _) = topLevel
     fixTopLevel (AllocatedTopLevel (Function name global instructions) frameSize) =
       Function name global (allocation ++ concatMap fixInstruction instructions)
       where
@@ -114,29 +115,29 @@ fixInstruction instruction = case instruction of
           ]
 
   -- Sign extension requires a register or memory source.
-  Movsx immediate@Imm {} destination ->
+  Movsx sourceWidth destinationWidth immediate@Imm {} destination ->
     rewrite
-      [ Mov (IntegerFormat Longword) immediate (Reg R10)
-      , Movsx (Reg R10) destination
+      [ Mov (IntegerFormat sourceWidth) immediate (Reg R10)
+      , Movsx sourceWidth destinationWidth (Reg R10) destination
       ]
 
   -- Its destination must be a register.
-  Movsx source destination
+  Movsx sourceWidth destinationWidth source destination
     | isMemoryOperand destination ->
         rewrite
-          [ Movsx source (Reg R11)
-          , Mov (IntegerFormat Quadword) (Reg R11) destination
+          [ Movsx sourceWidth destinationWidth source (Reg R11)
+          , Mov (IntegerFormat destinationWidth) (Reg R11) destination
           ]
 
   -- Use R11 as intermediate when dst is memory
-  MovZeroExtend src dst
+  MovZeroExtend sourceWidth destinationWidth src dst
     | isMemoryOperand dst ->
         rewrite
-          [ Mov (IntegerFormat Longword) src (Reg R11)
-          , Mov (IntegerFormat Quadword) (Reg R11) dst
+          [ MovZeroExtend sourceWidth destinationWidth src (Reg R11)
+          , Mov (IntegerFormat destinationWidth) (Reg R11) dst
           ]
 
-  MovZeroExtend src dst@(Reg _) ->
+  MovZeroExtend Longword Quadword src dst@(Reg _) ->
     rewrite
       [ Mov (IntegerFormat Longword) src dst
       ]
