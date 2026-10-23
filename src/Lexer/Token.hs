@@ -91,6 +91,7 @@ data Keyword
   | Double
   | Char
   | Void
+  | SizeOf
   | Return
   | If
   | Else
@@ -121,6 +122,7 @@ scanKeyword "unsigned" = Just Unsigned
 scanKeyword "double"   = Just Double
 scanKeyword "char"     = Just Char
 scanKeyword "void"     = Just Void
+scanKeyword "sizeof"   = Just SizeOf
 scanKeyword "return"   = Just Return
 scanKeyword "if"       = Just If
 scanKeyword "else"     = Just Else
@@ -212,6 +214,7 @@ instance PrettyPrinter Keyword where
   pretty Double   = "double"
   pretty Char     = "char"
   pretty Void     = "void"
+  pretty SizeOf   = "sizeof"
   pretty Return   = "return"
   pretty If       = "if"
   pretty Else     = "else"

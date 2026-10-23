@@ -16,6 +16,8 @@ module Language.C.Type
     isPointerType,
     isArrayType,
     isScalarType,
+    isCompleteType,
+    isCompletePointer,
     getCommonType,
   )
 where
@@ -24,7 +26,8 @@ import qualified Data.Text as T
 import           Pretty    (PrettyPrinter (..))
 
 data CType
-  = IntegerType IntegerRank Signedness
+  = VoidType
+  | IntegerType IntegerRank Signedness
   | CharacterType CharacterKind
   | FloatingType FloatingRank
   | PointerType CType
@@ -54,6 +57,7 @@ newtype TypeSize = TypeSize {typeSizeBytes :: Integer}
 
 instance PrettyPrinter CType where
   pretty :: CType -> Text
+  pretty VoidType                       = "void"
   pretty (IntegerType IntRank Signed)    = "int"
   pretty (IntegerType IntRank Unsigned)  = "unsigned int"
   pretty (IntegerType LongRank Signed)   = "long int"
@@ -68,6 +72,7 @@ instance PrettyPrinter CType where
     pretty ret <> " ()" <> "(" <> T.intercalate ", " (map pretty params) <> ")"
 
 typeSize :: CType -> Maybe TypeSize
+typeSize VoidType                  = Nothing
 typeSize (IntegerType IntRank _)   = Just (TypeSize 4)
 typeSize (IntegerType LongRank _)  = Just (TypeSize 8)
 typeSize CharacterType {} = Just (TypeSize 1)
@@ -79,6 +84,7 @@ typeSize (ArrayType typ arrayLength) = do
 typeSize FunctionType {}           = Nothing
 
 typeSignedness :: CType -> Maybe Signedness
+typeSignedness VoidType                          = Nothing
 typeSignedness (IntegerType _ signedness)        = Just signedness
 typeSignedness (CharacterType UnsignedCharacter) = Just Unsigned
 typeSignedness CharacterType {}                  = Just Signed
@@ -109,6 +115,16 @@ isNumberType typ = isIntegerType typ || isFloatingType typ
 
 isScalarType :: CType -> Bool
 isScalarType typ = isNumberType typ || isPointerType typ
+
+isCompleteType :: CType -> Bool
+isCompleteType VoidType              = False
+isCompleteType FunctionType {}       = False
+isCompleteType (ArrayType element _) = isCompleteType element
+isCompleteType _                     = True
+
+isCompletePointer :: CType -> Bool
+isCompletePointer (PointerType element) = isCompleteType element
+isCompletePointer _                     = False
 
 getCommonType :: CType -> CType -> Maybe CType
 getCommonType typ1 typ2 | typ1 == typ2 =

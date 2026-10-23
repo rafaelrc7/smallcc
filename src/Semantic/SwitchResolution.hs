@@ -97,7 +97,7 @@ resolveUnlabeled statement = case statement of
   Goto annotation name -> pure (Goto annotation name)
   Continue annotation -> pure (Continue annotation)
   Break annotation -> pure (Break annotation)
-  Return annotation expression -> Return annotation <$> resolveExpression expression
+  Return annotation expression -> Return annotation <$> traverse resolveExpression expression
   Null annotation -> pure (Null annotation)
 
 resolveForInit :: ForInit TypeChecked -> SwitchResolver (ForInit SwitchResolved)
@@ -138,6 +138,8 @@ resolveExpression expression = case expression of
   Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr
   Subscript annotation array index -> Subscript annotation <$> resolveExpression array <*> resolveExpression index
   StringLiteral annotation value -> pure (StringLiteral annotation value)
+  SizeOf annotation operand -> SizeOf annotation <$> resolveExpression operand
+  SizeOfType annotation typ -> pure (SizeOfType annotation typ)
 
 switchExpressionAnnotation :: Exp TypeChecked -> Typed ParsedNode
 switchExpressionAnnotation (Constant annotation _) = annotation
@@ -151,6 +153,8 @@ switchExpressionAnnotation (Conditional annotation _ _ _) = annotation
 switchExpressionAnnotation (FunctionCall annotation _ _) = annotation
 switchExpressionAnnotation (Subscript annotation _ _) = annotation
 switchExpressionAnnotation (StringLiteral annotation _) = annotation
+switchExpressionAnnotation (SizeOf annotation _) = annotation
+switchExpressionAnnotation (SizeOfType annotation _) = annotation
 
 normalizeCaseConstant :: CType -> Constant -> Constant
 normalizeCaseConstant (IntegerType IntRank Signed) (IntegerConstant constant) =

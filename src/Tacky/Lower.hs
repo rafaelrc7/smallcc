@@ -18,7 +18,7 @@ import           Language.C.Name            (Identifier (..), LabelName (..),
                                              TemporaryId (..), UniqueId (..),
                                              identifierText)
 import qualified Language.C.Syntax          as C
-import           Language.C.Type            (CType (ArrayType, CharacterType, FloatingType, FunctionType, IntegerType, PointerType),
+import           Language.C.Type            (CType (ArrayType, CharacterType, FloatingType, FunctionType, IntegerType, PointerType, VoidType),
                                              CharacterKind (..),
                                              FloatingRank (..),
                                              IntegerRank (..), Signedness (..),
@@ -27,7 +27,8 @@ import           Numeric.Natural            (Natural)
 import qualified Semantic.Symbol            as Semantic
 import           SemanticAnalyzer.Phase     (HasResolvedLabel (resolvedLabel),
                                              HasSwitchMetadata (..),
-                                             LowerablePhase, SwitchLabel (..))
+                                             LowerablePhase, SwitchLabel (..),
+                                             expressionType)
 import           Tacky.IR
 import           Tacky.Symbol
 
@@ -74,13 +75,14 @@ lowerFunction table (C.FunctionDeclaration annotation name parameters (Just body
 
 lowerDefaultReturn :: HasType annotation => annotation -> Lower ()
 lowerDefaultReturn annotation = case getType annotation of
+  FunctionType _ VoidType -> emit (Return Nothing)
   FunctionType _ returnType -> do
     value <- case CC.zeroConstant returnType of
       Just constant -> pure (Constant constant)
       Nothing | PointerType {} <- returnType ->
         convertValue returnType (Constant (CC.integerConstant IntRank Signed 0))
       Nothing -> error "TACKY invariant violated: function return type has no zero value"
-    emit (Return value)
+    emit (Return (Just value))
   _ -> error "TACKY invariant violated: function declaration has a non-function type"
 
 convertSymbols :: Semantic.SymbolTable -> SymbolTable
@@ -125,6 +127,7 @@ lowerStaticVariables = mapMaybe lower . Map.toList
           PointerType {}                -> PointerInitializer Nothing
           ArrayType element count       -> ArrayInitializer (replicate (fromInteger count) (zero element))
           (FunctionType _ _)            -> error "FunctionType can't be a static initializer"
+          VoidType                      -> error "void cannot be a static initializer"
       NoInitializer ->
         Nothing
     lower _ = Nothing
@@ -140,6 +143,7 @@ lowerStaticVariables = mapMaybe lower . Map.toList
       PointerType {} -> PointerInitializer Nothing
       ArrayType child count -> ArrayInitializer (replicate (fromInteger count) (zero child))
       FunctionType {} -> error "function cannot be an array element"
+      VoidType -> error "void cannot be an array element"
 
 emit :: Instruction -> Lower ()
 emit instruction = modify' (\state -> state {instructions = instructions state ++ [instruction]})
@@ -205,8 +209,8 @@ lowerCLabel label = case label of
 lowerUnlabeled :: LowerablePhase p => C.UnlabeledStatement p -> Lower ()
 lowerUnlabeled statement = case statement of
   C.Null _ -> pure ()
-  C.Return _ expression -> lowerExpression expression >>= emit . Return
-  C.Expression _ expression -> void (lowerExpression expression)
+  C.Return _ expression -> traverse lowerExpression expression >>= emit . Return
+  C.Expression _ expression -> lowerDiscardedExpression expression
   C.Goto annotation _ -> emit (Jump (resolvedLabel annotation))
   C.Compound _ block -> lowerBlock block
   C.Switch annotation expression body -> lowerSwitch annotation expression body
@@ -255,7 +259,7 @@ lowerUnlabeled statement = case statement of
     emit (JumpIfZero value breakLabel)
     lowerStatement body
     emit (Label continue)
-    mapM_ lowerExpression post
+    mapM_ lowerDiscardedExpression post
     emitMany [Jump start, Label breakLabel]
   C.Break annotation -> emit (Jump (appendLabel (resolvedLabel annotation) "_break"))
   C.Continue annotation -> emit (Jump (appendLabel (resolvedLabel annotation) "_continue"))
@@ -280,10 +284,32 @@ lowerSwitch annotation expression body = do
 lowerForInit :: LowerablePhase p => C.ForInit p -> Lower ()
 lowerForInit initial = case initial of
   C.InitDecl declaration -> lowerDeclaration (C.VarDecl declaration)
-  C.InitExp expression   -> mapM_ lowerExpression expression
+  C.InitExp expression   -> mapM_ lowerDiscardedExpression expression
+
+-- Void expressions have effects but no operand or temporary to carry a value.
+lowerDiscardedExpression :: LowerablePhase p => C.Exp p -> Lower ()
+lowerDiscardedExpression expression
+  | expressionType expression /= VoidType = void (lowerExpression expression)
+  | otherwise = case expression of
+      C.Cast _ VoidType operand -> lowerDiscardedExpression operand
+      C.FunctionCall _ name arguments -> do
+        values <- mapM lowerExpression arguments
+        emit (FunCall name values Nothing)
+      C.Conditional _ condition consequent alternative -> do
+        conditionValue <- lowerExpression condition
+        alternativeLabel <- newLabelWith "alternative"
+        end <- newLabelWith "end"
+        emit (JumpIfZero conditionValue alternativeLabel)
+        lowerDiscardedExpression consequent
+        emitMany [Jump end, Label alternativeLabel]
+        lowerDiscardedExpression alternative
+        emit (Label end)
+      _ -> error "TACKY invariant violated: unsupported void expression"
 
 lowerExpression :: LowerablePhase p => C.Exp p -> Lower Value
 lowerExpression expression = case expression of
+  C.SizeOf _ operand -> pure (sizeValue (expressionType operand))
+  C.SizeOfType _ typ -> pure (sizeValue typ)
   C.StringLiteral annotation _ -> do
     source <- lowerLValue expression
     loadLValue (getType annotation) source
@@ -382,7 +408,7 @@ lowerExpression expression = case expression of
   C.FunctionCall annotation name arguments -> do
     values <- mapM lowerExpression arguments
     result <- newTemporary (getType annotation)
-    emit (FunCall name values result)
+    emit (FunCall name values (Just result))
     pure result
   C.Subscript annotation array index -> do
     arrayValue <- lowerExpression array
@@ -568,18 +594,8 @@ pointeeSize typ = case typeSize typ of
   Just (TypeSize bytes) -> bytes
   Nothing -> error "TACKY invariant violated: pointer to incomplete object"
 
-expressionType :: LowerablePhase p => C.Exp p -> CType
-expressionType expression = case expression of
-  C.StringLiteral annotation _   -> getType annotation
-  C.Constant annotation _        -> getType annotation
-  C.Var annotation _             -> getType annotation
-  C.Cast annotation _ _          -> getType annotation
-  C.Unary annotation _ _         -> getType annotation
-  C.Binary annotation _ _ _      -> getType annotation
-  C.Assignment annotation _ _ _  -> getType annotation
-  C.Conditional annotation _ _ _ -> getType annotation
-  C.FunctionCall annotation _ _  -> getType annotation
-  C.Subscript annotation _ _     -> getType annotation
+sizeValue :: CType -> Value
+sizeValue typ = Constant (CC.integerConstant LongRank Unsigned (pointeeSize typ))
 
 valueType :: Value -> Lower CType
 valueType (Constant constant) =

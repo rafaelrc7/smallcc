@@ -29,6 +29,7 @@ data TypeSpecifier
   | IntSpecifier
   | DoubleSpecifier
   | CharSpecifier
+  | VoidSpecifier
   deriving (Show, Eq, Ord)
 
 parseTypeSpecifier :: Parser TypeSpecifier
@@ -39,6 +40,7 @@ parseTypeSpecifier =
   <|> (expect (Token.Keyword Token.Unsigned) $> UnsignedSpecifier)
   <|> (expect (Token.Keyword Token.Double)   $> DoubleSpecifier)
   <|> (expect (Token.Keyword Token.Char)     $> CharSpecifier)
+  <|> (expect (Token.Keyword Token.Void)     $> VoidSpecifier)
 
 parseStorageSpecifier :: Parser StorageClass
 parseStorageSpecifier =
@@ -67,6 +69,7 @@ parseTypeSpecifiers = do
 
 normalizeType :: SourceSpan -> [TypeSpecifier] -> Parser CType
 normalizeType span' [] = throwError (parserDiagnostic (Just span') MissingTypeSpecifier)
+normalizeType _ [VoidSpecifier] = pure VoidType
 
 -- Integer types
 ---- int

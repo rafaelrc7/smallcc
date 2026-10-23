@@ -117,7 +117,7 @@ resolveUnlabeled statement = case statement of
       Nothing -> throwError (semanticError annotation (UndefinedLabelUse name))
   Continue annotation -> pure (Continue annotation)
   Break annotation -> pure (Break annotation)
-  Return annotation expression -> Return annotation <$> resolveExpression expression
+  Return annotation expression -> Return annotation <$> traverse resolveExpression expression
   Null annotation -> pure (Null annotation)
 
 resolveForInit initial = case initial of
@@ -135,6 +135,8 @@ resolveExpression expression = case expression of
   Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr
   Subscript annotation array index -> Subscript annotation <$> resolveExpression array <*> resolveExpression index
   StringLiteral annotation value -> pure (StringLiteral annotation value)
+  SizeOf annotation operand -> SizeOf annotation <$> resolveExpression operand
+  SizeOfType annotation typ -> pure (SizeOfType annotation typ)
 
 resolveInitializer = \case
   SingleInitializer expression -> SingleInitializer <$> resolveExpression expression

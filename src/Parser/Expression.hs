@@ -86,6 +86,7 @@ parseBinaryExpression = climb 0
 parseUnaryExpression :: Parser (Exp ParserPhase)
 parseUnaryExpression = peekToken >>= \case
   Just token -> case tokenType token of
+    Token.Keyword Token.SizeOf -> parseSizeOf
     Token.Decrement  -> prefix (UnaryAssignmentOperator PreDecrement) parseUnaryExpression
     Token.Increment  -> prefix (UnaryAssignmentOperator PreIncrement) parseUnaryExpression
     Token.Minus      -> prefix Negate parseCastExpression
@@ -100,19 +101,36 @@ parseUnaryExpression = peekToken >>= \case
       (operand, span') <- withSpan (consumeToken *> operandParser )
       pure (Unary (ParsedNode span') operator operand)
 
+parseSizeOf :: Parser (Exp ParserPhase)
+parseSizeOf = do
+  (operand, span') <- withSpan $ do
+    _ <- expect (Token.Keyword Token.SizeOf)
+    peekTokens >>= \case
+      opening : next : _
+        | tokenType opening == Token.OpenParens
+        , isTypeSpecifier (tokenType next) -> do
+            _ <- consumeToken
+            typ <- parseTypeName <* expect Token.CloseParens
+            pure (Left typ)
+      _ -> Right <$> parseUnaryExpression
+  pure (either (SizeOfType (ParsedNode span')) (SizeOf (ParsedNode span')) operand)
+
+isTypeSpecifier :: TokenType -> Bool
+isTypeSpecifier token = token `elem`
+  [ Token.Keyword Token.Signed
+  , Token.Keyword Token.Unsigned
+  , Token.Keyword Token.Int
+  , Token.Keyword Token.Long
+  , Token.Keyword Token.Double
+  , Token.Keyword Token.Char
+  , Token.Keyword Token.Void
+  ]
+
 parseCastExpression :: Parser (Exp ParserPhase)
 parseCastExpression = peekTokens >>= \case
   opening : next : _
     | tokenType opening == Token.OpenParens
-    , tokenType next
-        `elem`
-          [ Token.Keyword Token.Signed
-          , Token.Keyword Token.Unsigned
-          , Token.Keyword Token.Int
-          , Token.Keyword Token.Long
-          , Token.Keyword Token.Double
-          , Token.Keyword Token.Char
-          ] -> do
+    , isTypeSpecifier (tokenType next) -> do
             ((typ, operand), span') <- withSpan $ do
               _ <- expect Token.OpenParens
               typ <- parseTypeName
@@ -270,6 +288,8 @@ expressionSpan (FunctionCall annotation _ _)  = parsedNodeSpan annotation
 expressionSpan (Cast annotation _ _)          = parsedNodeSpan annotation
 expressionSpan (Subscript annotation _ _)     = parsedNodeSpan annotation
 expressionSpan (StringLiteral annotation _)   = parsedNodeSpan annotation
+expressionSpan (SizeOf annotation _)          = parsedNodeSpan annotation
+expressionSpan (SizeOfType annotation _)      = parsedNodeSpan annotation
 
 through :: SourceSpan -> SourceSpan -> SourceSpan
 through (SourceSpan start _) (SourceSpan _ end) = SourceSpan start end

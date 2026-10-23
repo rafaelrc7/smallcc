@@ -110,6 +110,7 @@ startsDeclaration = peekToken >>= \case
           , Token.Long
           , Token.Double
           , Token.Char
+          , Token.Void
           , Token.Static
           , Token.Extern
           ])
@@ -131,7 +132,7 @@ parseUnlabeledStatement :: Parser (UnlabeledStatement ParserPhase)
 parseUnlabeledStatement = peekToken >>= \case
   Just token -> case tokenType token of
     Token.Semicolon -> locatedUnit (expect Token.Semicolon) Null
-    Token.Keyword Token.Return -> located (expect (Token.Keyword Token.Return) *> parseExpression <* expect Token.Semicolon) Return
+    Token.Keyword Token.Return -> located (expect (Token.Keyword Token.Return) *> optionalBefore Token.Semicolon parseExpression <* expect Token.Semicolon) Return
     Token.Keyword Token.If -> parseIf
     Token.Keyword Token.Goto -> located (expect (Token.Keyword Token.Goto) *> parseIdentifier <* expect Token.Semicolon) Goto
     Token.Keyword Token.Break -> locatedUnit (expect (Token.Keyword Token.Break) <* expect Token.Semicolon) Break

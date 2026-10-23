@@ -15,21 +15,24 @@ import           Language.C.Constant    (CFloatingConstant (..),
                                          integerConstantZip)
 import           Language.C.Source      (HasSourceSpan)
 import           Language.C.Syntax
-import           Language.C.Type        (CType (CharacterType, FloatingType, FunctionType, IntegerType, PointerType),
-                                         CharacterKind (..),
+import           Language.C.Type        (CType (..), CharacterKind (..),
                                          FloatingRank (DoubleRank),
                                          IntegerRank (IntRank, LongRank),
-                                         Signedness (Signed, Unsigned))
+                                         Signedness (Signed, Unsigned),
+                                         TypeSize (..), typeSize)
 import           SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..),
                                          semanticError)
+import           SemanticAnalyzer.Phase (TypedExpressions, expressionType)
 
 type SpannedExpressions p =
   ( HasSourceSpan (XConstant p), HasSourceSpan (XVar p), HasSourceSpan (XUnary p),
     HasSourceSpan (XBinary p), HasSourceSpan (XAssignment p),
-    HasSourceSpan (XConditional p), HasSourceSpan (XFunctionCall p), HasSourceSpan (XCast p)
+    HasSourceSpan (XConditional p), HasSourceSpan (XFunctionCall p), HasSourceSpan (XCast p),
+    HasSourceSpan (XSubscript p), HasSourceSpan (XStringLiteral p),
+    HasSourceSpan (XSizeOf p), HasSourceSpan (XSizeOfType p)
   )
 
-evaluateConstant :: SpannedExpressions p => Exp p -> Either SemanticError Constant
+evaluateConstant :: (SpannedExpressions p, TypedExpressions p) => Exp p -> Either SemanticError Constant
 evaluateConstant expression = case expression of
   Cast _ (IntegerType IntRank  Signed)   expr -> castInteger CInt <$> evaluateConstant expr
   Cast _ (IntegerType IntRank  Unsigned) expr -> castInteger CUInt <$> evaluateConstant expr
@@ -40,6 +43,11 @@ evaluateConstant expression = case expression of
   Cast _ (FloatingType DoubleRank)       expr -> castDouble <$> evaluateConstant expr
   Cast annotation PointerType {} _       -> Left (semanticError annotation NotConstantExpression)
   Cast annotation (FunctionType _ _) _   -> Left (semanticError annotation NotConstantExpression)
+  Cast annotation VoidType _            -> Left (semanticError annotation NotConstantExpression)
+  Cast annotation ArrayType {} _        -> Left (semanticError annotation NotConstantExpression)
+
+  SizeOf annotation operand -> evaluateSize annotation (expressionType operand)
+  SizeOfType annotation typ -> evaluateSize annotation typ
 
   Constant _ value -> Right value
 
@@ -76,6 +84,13 @@ evaluateConstant expression = case expression of
   Var          annotation _     -> Left (semanticError annotation NotConstantExpression)
   Assignment   annotation _ _ _ -> Left (semanticError annotation NotConstantExpression)
   FunctionCall annotation _ _   -> Left (semanticError annotation NotConstantExpression)
+  Subscript    annotation _ _   -> Left (semanticError annotation NotConstantExpression)
+  StringLiteral annotation _    -> Left (semanticError annotation NotConstantExpression)
+
+evaluateSize :: HasSourceSpan annotation => annotation -> CType -> Either SemanticError Constant
+evaluateSize annotation typ = case typeSize typ of
+  Just (TypeSize bytes) -> Right (IntegerConstant (CULong (fromInteger bytes)))
+  Nothing               -> Left (semanticError annotation IncompatibleTypes)
 
 boolToInt :: Integral a => Bool -> a
 boolToInt True  = 1

@@ -14,7 +14,7 @@ import           Language.C.Name     (Identifier)
 import           Language.C.Type     (CType (..))
 import qualified Lexer.Token         as Token
 import           Parser.Core         (Parser, consumeToken, expect,
-                                      parseIdentifier, peekToken)
+                                      parseIdentifier, peekToken, peekTokens)
 import           Parser.Specifier    (parseTypeSpecifiers)
 
 data Declarator
@@ -75,14 +75,16 @@ parseSuffix declarator = peekToken >>= \case
   _ -> pure declarator
 
 parseParameters :: Parser [(CType, Identifier)]
-parseParameters =
-      (expect (Token.Keyword Token.Void) $> [])
-  <|> ((:) <$> parseParameter <*> many (expect Token.Comma *> parseParameter))
+parseParameters = peekTokens >>= \case
+  first : second : _
+    | Token.tokenType first == Token.Keyword Token.Void
+    , Token.tokenType second == Token.CloseParens -> consumeToken $> []
+  _ -> (:) <$> parseParameter <*> many (expect Token.Comma *> parseParameter)
   where
     parseParameter = do
       (baseType, _) <- parseTypeSpecifiers
       parsed <- parseDeclarator baseType
-      pure (adjustParameterType (declaratorType parsed), declaratorName parsed)
+      pure (declaratorType parsed, declaratorName parsed)
 
 parseArrayLength :: Parser Integer
 parseArrayLength = peekToken >>= \case
@@ -137,7 +139,3 @@ functionParameters declarator = case declarator of
   PointerDeclarator inner         -> functionParameters inner
   FunctionDeclarator _ parameters -> Just (map snd parameters)
   ArrayDeclarator inner _         -> functionParameters inner
-
-adjustParameterType :: CType -> CType
-adjustParameterType (ArrayType element _) = PointerType element
-adjustParameterType typ                   = typ

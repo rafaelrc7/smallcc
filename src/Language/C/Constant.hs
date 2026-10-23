@@ -26,7 +26,7 @@ import           Data.Int            (Int32, Int64, Int8)
 import qualified Data.Text           as T
 import           Data.Word           (Word32, Word64, Word8)
 import           GHC.Float           (castDoubleToWord64)
-import           Language.C.Type     (CType (ArrayType, CharacterType, FloatingType, FunctionType, IntegerType, PointerType),
+import           Language.C.Type     (CType (ArrayType, CharacterType, FloatingType, FunctionType, IntegerType, PointerType, VoidType),
                                       CharacterKind (..),
                                       FloatingRank (DoubleRank),
                                       IntegerRank (..), Signedness (..))
@@ -113,6 +113,7 @@ floatingConstant :: FloatingRank -> Double -> Constant
 floatingConstant DoubleRank = FloatingConstant . CDouble
 
 zeroConstant :: CType -> Maybe Constant
+zeroConstant VoidType = Nothing
 zeroConstant (IntegerType rank signedness) = Just $ integerConstant rank signedness 0
 zeroConstant (CharacterType kind) = Just $ characterConstant kind 0
 zeroConstant (FloatingType rank) = Just $ floatingConstant rank 0
@@ -121,6 +122,7 @@ zeroConstant ArrayType {} = Nothing
 zeroConstant (FunctionType _ _) = Nothing
 
 oneConstant :: CType -> Maybe Constant
+oneConstant VoidType = Nothing
 oneConstant (IntegerType rank signedness) = Just $ integerConstant rank signedness 1
 oneConstant (CharacterType kind) = Just $ characterConstant kind 1
 oneConstant (FloatingType rank) = Just $ floatingConstant rank 1

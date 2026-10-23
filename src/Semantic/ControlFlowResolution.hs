@@ -106,7 +106,7 @@ resolveUnlabeled statement = case statement of
       Loop label : _ -> pure (Break (Annotated annotation label))
       SwitchContext label : _ -> pure (Break (Annotated annotation label))
       [] -> throwError (semanticError annotation StatementOutsideSwitchOrLoop)
-  Return annotation expression -> Return annotation <$> resolveExpression expression
+  Return annotation expression -> Return annotation <$> traverse resolveExpression expression
   Null annotation -> pure (Null annotation)
   where
     firstLoop []               = Nothing
@@ -128,6 +128,8 @@ resolveExpression expression = case expression of
   Cast annotation typ expr -> Cast annotation typ <$> resolveExpression expr
   Subscript annotation array index -> Subscript annotation <$> resolveExpression array <*> resolveExpression index
   StringLiteral annotation value -> pure (StringLiteral annotation value)
+  SizeOf annotation operand -> SizeOf annotation <$> resolveExpression operand
+  SizeOfType annotation typ -> pure (SizeOfType annotation typ)
 
 resolveInitializer = \case
   SingleInitializer expression -> SingleInitializer <$> resolveExpression expression

@@ -19,6 +19,7 @@ module SemanticAnalyzer.Phase
     TypeCheckingPhase,
     SwitchLabel (..),
     TypedExpressions,
+    expressionType,
     LowerablePhase,
     HasResolvedLabel (..),
     HasSwitchMetadata (..),
@@ -26,18 +27,21 @@ module SemanticAnalyzer.Phase
 where
 
 import           Data.Map              (Map)
-import           Language.C.Annotation (Annotated, HasOperationType, HasType,
-                                        Typed, TypedAssignment)
+import           Language.C.Annotation (Annotated, HasOperationType,
+                                        HasType (getType), Typed,
+                                        TypedAssignment)
 import qualified Language.C.Annotation as Annotation
 import           Language.C.Constant   (Constant)
 import           Language.C.Name       (LabelName)
-import           Language.C.Syntax     (Exp, ExtensionPoint (..), X,
+import           Language.C.Syntax     (Exp (..), ExtensionPoint (..), X,
                                         XAssignment, XBinary, XBreak, XCase,
                                         XCaseV, XCast, XConditional, XConstant,
                                         XContinue, XDefault, XDoWhile, XFor,
                                         XFunDecl, XFunctionCall, XGoto, XLabel,
-                                        XStringLiteral, XSubscript, XSwitch,
-                                        XUnary, XVar, XVarDecl, XWhile)
+                                        XSizeOf, XSizeOfType, XStringLiteral,
+                                        XSubscript, XSwitch, XUnary, XVar,
+                                        XVarDecl, XWhile)
+import           Language.C.Type       (CType)
 import           Parser.Phase          (ParserX)
 
 data NamesResolved
@@ -95,6 +99,8 @@ type family TypeCheckedX point where
   TypeCheckedX 'AtFunctionCall = Typed (ControlFlowResolvedX 'AtFunctionCall)
   TypeCheckedX 'AtSubscript = Typed (ControlFlowResolvedX 'AtSubscript)
   TypeCheckedX 'AtStringLiteral = Typed (ControlFlowResolvedX 'AtStringLiteral)
+  TypeCheckedX 'AtSizeOf = Typed (ControlFlowResolvedX 'AtSizeOf)
+  TypeCheckedX 'AtSizeOfType = Typed (ControlFlowResolvedX 'AtSizeOfType)
   TypeCheckedX 'AtFunDecl = Typed (ControlFlowResolvedX 'AtFunDecl)
   TypeCheckedX 'AtVarDecl = Typed (ControlFlowResolvedX 'AtVarDecl)
   TypeCheckedX 'AtCaseValue = Constant
@@ -103,7 +109,8 @@ type family TypeCheckedX point where
 type TypedExpressions p =
   ( HasType (XConstant p), HasType (XCast p), HasType (XVar p), HasType (XUnary p),
     HasType (XBinary p), HasType (XAssignment p), HasType (XConditional p),
-    HasType (XFunctionCall p), HasType (XSubscript p), HasType (XStringLiteral p)
+    HasType (XFunctionCall p), HasType (XSubscript p), HasType (XStringLiteral p),
+    HasType (XSizeOf p), HasType (XSizeOfType p)
   )
 
 type LowerablePhase p =
@@ -116,6 +123,21 @@ type LowerablePhase p =
     HasResolvedLabel (XDefault p), HasSwitchMetadata (XSwitch p),
     XCaseV p ~ Constant
   )
+
+expressionType :: TypedExpressions p => Exp p -> CType
+expressionType expression = case expression of
+  Constant annotation _        -> getType annotation
+  Var annotation _             -> getType annotation
+  Cast annotation _ _          -> getType annotation
+  Unary annotation _ _         -> getType annotation
+  Binary annotation _ _ _      -> getType annotation
+  Assignment annotation _ _ _  -> getType annotation
+  Conditional annotation _ _ _ -> getType annotation
+  FunctionCall annotation _ _  -> getType annotation
+  Subscript annotation _ _     -> getType annotation
+  StringLiteral annotation _   -> getType annotation
+  SizeOf annotation _          -> getType annotation
+  SizeOfType annotation _      -> getType annotation
 
 class HasResolvedLabel annotation where
   resolvedLabel :: annotation -> LabelName

@@ -98,7 +98,8 @@ generateParameterMoves parameters = do
 
 generateInstruction :: Tacky.Instruction -> AssemblyGenerator [Instruction]
 generateInstruction instruction = case instruction of
-  Tacky.Return value -> generateReturn value
+  Tacky.Return Nothing -> pure [Ret]
+  Tacky.Return (Just value) -> generateReturn value
   Tacky.Unary Tacky.Not source destination -> generateNot source destination
   Tacky.Unary Tacky.Complement source destination -> integerUnary Not source destination
   Tacky.Unary Tacky.Negate source destination -> generateNegate source destination
@@ -436,11 +437,11 @@ generateUnsignedToDouble source destination = do
       ]
     Byte -> unsupported "byte-sized unsigned conversion"
 
-generateCall :: Identifier -> [Tacky.Value] -> Tacky.Value -> AssemblyGenerator [Instruction]
+generateCall :: Identifier -> [Tacky.Value] -> Maybe Tacky.Value -> AssemblyGenerator [Instruction]
 generateCall name arguments destination = do
   (registerMoves, stackArguments) <- assignCallArguments arguments
   stackPushes <- concat <$> mapM pushArgument (reverse stackArguments)
-  result <- generateCallResult destination
+  result <- maybe (pure []) generateCallResult destination
   let padding = if odd (length stackArguments) then 8 else 0
       stackBytes = toInteger (8 * length stackArguments + padding)
       pad = [Binary (IntegerFormat Quadword) Sub (Imm (toInteger padding)) (Reg SP) | padding > 0]

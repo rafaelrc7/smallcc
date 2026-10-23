@@ -5,7 +5,7 @@ import           Assembly.IR     (FloatingFormat (DoubleFormat),
                                   ObjectType (..))
 import           Data.Map        (Map)
 import qualified Data.Map        as M
-import           Language.C.Type (CType (ArrayType, CharacterType, FloatingType, FunctionType, IntegerType, PointerType),
+import           Language.C.Type (CType (ArrayType, CharacterType, FloatingType, FunctionType, IntegerType, PointerType, VoidType),
                                   CharacterKind (..), FloatingRank (DoubleRank),
                                   IntegerRank (IntRank, LongRank),
                                   Signedness (..))
@@ -63,6 +63,7 @@ linkageVisibility True  = ExternalSymbol
 linkageVisibility False = InternalSymbol
 
 objectTypeFromCType :: CType -> Maybe ObjectType
+objectTypeFromCType VoidType = Nothing
 objectTypeFromCType (IntegerType rank signedness) =
   Just . IntegerObject $ case rank of
     IntRank  -> Int32 signedness

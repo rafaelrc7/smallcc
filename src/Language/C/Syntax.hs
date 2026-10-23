@@ -97,7 +97,7 @@ data UnlabeledStatement p
   | Goto (XGoto p) Identifier
   | Continue (XContinue p)
   | Break (XBreak p)
-  | Return (XReturn p) (Exp p)
+  | Return (XReturn p) (Maybe (Exp p))
   | Null (XNull p)
 
 deriving instance (Forall Show p) => Show (UnlabeledStatement p)
@@ -132,6 +132,8 @@ data Exp p
   | FunctionCall (XFunctionCall p) Identifier [Exp p]
   | Subscript (XSubscript p) (Exp p) (Exp p)
   | StringLiteral (XStringLiteral p) Text
+  | SizeOf (XSizeOf p) (Exp p)
+  | SizeOfType (XSizeOfType p) CType
 
 deriving instance (Forall Show p) => Show (Exp p)
 deriving instance (Forall Eq p) => Eq (Exp p)
@@ -251,10 +253,12 @@ data ExtensionPoint
   | AtFunctionCall
   | AtSubscript
   | AtStringLiteral
+  | AtSizeOf
+  | AtSizeOfType
 
 type family X (p :: Type) (point :: ExtensionPoint) :: Type
 
-type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p), c (XSubscript p), c (XStringLiteral p))
+type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p), c (XSubscript p), c (XStringLiteral p), c (XSizeOf p), c (XSizeOfType p))
 
 type XExpression p = X p 'AtExpression
 type XCompound p = X p 'AtCompound
@@ -284,6 +288,8 @@ type XFunDecl p = X p 'AtFunDecl
 type XFunctionCall p = X p 'AtFunctionCall
 type XSubscript p = X p 'AtSubscript
 type XStringLiteral p = X p 'AtStringLiteral
+type XSizeOf p = X p 'AtSizeOf
+type XSizeOfType p = X p 'AtSizeOfType
 
 -- PrettyPrinter Instance --
 
@@ -321,10 +327,7 @@ instance (PrettyPrinter (XCaseV p)) => PrettyPrinter (Statement p) where
 
 instance (PrettyPrinter (XCaseV p)) => PrettyPrinter (UnlabeledStatement p) where
   pretty :: (PrettyPrinter (XCaseV p)) => UnlabeledStatement p -> Text
-  pretty (Return _ expr) = ret <> expr' <> ";\n"
-    where
-      ret = "return "
-      expr' = pretty expr
+  pretty (Return _ expr) = "return" <> maybe "" ((" " <>) . pretty) expr <> ";\n"
   pretty (Expression _ expr) = pretty expr <> ";\n"
   pretty (If _ cond expThen Nothing) = "if (" <> pretty cond <> ")\n" <> identLines (pretty expThen)
   pretty (If _ cond expThen (Just expElse)) = "if (" <> pretty cond <> ")\n" <> identLines (pretty expThen) <> "\nelse\n" <> identLines (pretty expElse)
@@ -372,6 +375,8 @@ instance PrettyPrinter (Exp p) where
   pretty (FunctionCall _ name args) = identifierText name <> "(" <> T.intercalate ", " (map pretty args) <> ")"
   pretty (Subscript _ array index) = pretty array <> "[" <> pretty index <> "]"
   pretty (StringLiteral _ value) = "\"" <> value <> "\""
+  pretty (SizeOf _ expression) = "sizeof(" <> pretty expression <> ")"
+  pretty (SizeOfType _ typ) = "sizeof(" <> pretty typ <> ")"
   pretty (Cast _ typ expr) = "(" <> pretty typ <> ")" <> pretty expr
 
 instance PrettyPrinter UnaryOperator where

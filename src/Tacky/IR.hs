@@ -30,7 +30,7 @@ data Initializer
   deriving (Show)
 
 data Instruction
-  = Return Value
+  = Return (Maybe Value)
   | Unary UnaryOperator Value Value
   | Binary BinaryOperator Value Value Value
   | Copy Value Value
@@ -38,7 +38,7 @@ data Instruction
   | JumpIfZero Value LabelName
   | JumpIfNotZero Value LabelName
   | Label LabelName
-  | FunCall Identifier [Value] Value
+  | FunCall Identifier [Value] (Maybe Value)
   | SignExtend Value Value
   | Truncate Value Value
   | ZeroExtend Value Value
