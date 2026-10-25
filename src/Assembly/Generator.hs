@@ -40,6 +40,7 @@ data AssemblyGeneratorState = AssemblyGeneratorState
   , floatingStaticConstants     :: FloatingStaticConstantMap
   , floatingStaticConstantCount :: Natural
   , nextAssemblyLabel           :: Natural
+  , currentReturnPointer        :: Maybe ValueName
   }
 
 type FloatingStaticConstantMap = Map FloatingConstantKey (Identifier, CFloatingConstant)
@@ -81,7 +82,7 @@ runAssemblyGenerator :: SymbolTable -> AssemblyGenerator a -> Either AssemblyErr
 runAssemblyGenerator symbols action =
   evalState (runExceptT action) initialState
   where
-    initialState = AssemblyGeneratorState symbols M.empty 0 0
+    initialState = AssemblyGeneratorState symbols M.empty 0 0 Nothing
 
 getBackendSymbol :: ValueName -> AssemblyGenerator Symbol
 getBackendSymbol name = do

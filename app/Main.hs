@@ -87,16 +87,15 @@ main = do
   let ast' = semanticProgram semanticAnalyserResult
 
   -- Tacky generator
-  let tackyResult = translateTacky symbols ast'
+  let tackyResult = translateTacky (semanticTypes semanticAnalyserResult) symbols ast'
   let tackyAst = tackyProgram tackyResult
-  let symbols' = tackySymbols tackyResult
   when (targetStage == S.CompilerMode S.TackyMode) $
     do
       print tackyAst
       exitSuccess
 
   -- Code Generator
-  assemblyAst <- case translate symbols' tackyAst of
+  assemblyAst <- case translate tackyResult of
     Left err -> do
       putError err
       exitFailure

@@ -22,6 +22,13 @@ data ObjectType
   | FloatingObject FloatingFormat
   | PointerObject
   | ArrayObject ObjectType Integer
+  | AggregateObject Int Alignment AggregatePassing
+  deriving (Show, Eq, Ord)
+
+data EightbyteClass = IntegerClass | SSEClass
+  deriving (Show, Eq, Ord)
+
+data AggregatePassing = InMemory | InRegisters [EightbyteClass]
   deriving (Show, Eq, Ord)
 
 data IntegerFormat
@@ -56,6 +63,7 @@ data StaticInitializer
   = StaticValue Constant
   | StaticAddress (Maybe Identifier)
   | StaticArray [StaticInitializer]
+  | StaticZero Integer
   deriving (Show)
 
 data Instruction where
@@ -137,6 +145,7 @@ data MemoryOperand
   | Data Identifier
   | LocalData Identifier
   | Indirect GPRegister
+  | Displaced MemoryOperand Int
   deriving (Show, Eq)
 
 newtype StackOffset = StackOffset {getStackOffset :: Int}
@@ -180,6 +189,7 @@ isMemoryOperand (Memory Stack {})     = True
 isMemoryOperand (Memory Data {})      = True
 isMemoryOperand (Memory LocalData {}) = True
 isMemoryOperand (Memory Indirect {})  = True
+isMemoryOperand (Memory Displaced {}) = True
 isMemoryOperand _                     = False
 
 isImmediateOperand :: IntegerOperand -> Bool
@@ -201,9 +211,12 @@ objectTypeSize (IntegerObject format) = widthBytes (integerFormatWidth format)
 objectTypeSize (FloatingObject DoubleFormat) = 8
 objectTypeSize PointerObject = 8
 objectTypeSize (ArrayObject element count) = objectTypeSize element * fromInteger count
+objectTypeSize (AggregateObject bytes _ _) = bytes
 
 objectTypeAlignment :: ObjectType -> Alignment
-objectTypeAlignment (ArrayObject element count) = Alignment (arrayAlignment (objectTypeSize element * fromInteger count))
+objectTypeAlignment (ArrayObject element count) = max (objectTypeAlignment element)
+  (if objectTypeSize element * fromInteger count >= 16 then Alignment 16 else Alignment 1)
+objectTypeAlignment (AggregateObject _ alignment _) = alignment
 objectTypeAlignment objectType = Alignment (objectTypeSize objectType)
 
 arrayAlignment :: Int -> Int
@@ -221,6 +234,7 @@ objectTypeRegisterClass IntegerObject {}  = GeneralPurpose
 objectTypeRegisterClass FloatingObject {} = XMMRegisters
 objectTypeRegisterClass PointerObject     = GeneralPurpose
 objectTypeRegisterClass ArrayObject {}    = error "array objects do not have a register class"
+objectTypeRegisterClass AggregateObject {} = error "aggregate objects do not have a single register class"
 
 widthBytes :: Width -> Int
 widthBytes Byte     = 1

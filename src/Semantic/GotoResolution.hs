@@ -32,6 +32,9 @@ resolveGotos program = runExcept (evalStateT (resolveProgram program) (GotoState
 resolveProgram (Program declarations) = Program <$> mapM resolveDeclaration declarations
 
 resolveDeclaration declaration = case declaration of
+  AggregateDecl (AggregateDeclaration annotation kind tag members) ->
+    pure (AggregateDecl (AggregateDeclaration annotation kind tag
+      [MemberDeclaration memberAnnotation name typ | MemberDeclaration memberAnnotation name typ <- members]))
   VarDecl value -> VarDecl <$> resolveVariable value
   FunDecl value -> FunDecl <$> resolveFunction value
 
@@ -137,6 +140,8 @@ resolveExpression expression = case expression of
   StringLiteral annotation value -> pure (StringLiteral annotation value)
   SizeOf annotation operand -> SizeOf annotation <$> resolveExpression operand
   SizeOfType annotation typ -> pure (SizeOfType annotation typ)
+  Dot annotation base member -> Dot annotation <$> resolveExpression base <*> pure member
+  Arrow annotation base member -> Arrow annotation <$> resolveExpression base <*> pure member
 
 resolveInitializer = \case
   SingleInitializer expression -> SingleInitializer <$> resolveExpression expression

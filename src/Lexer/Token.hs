@@ -75,6 +75,8 @@ data TokenType
   | QuestionMark
   | Colon
   | Comma
+  | Dot
+  | Arrow
   deriving (Show, Eq)
 
 data IntegerConstantSuffix = IntegerConstantSuffix
@@ -92,6 +94,8 @@ data Keyword
   | Char
   | Void
   | SizeOf
+  | Struct
+  | Union
   | Return
   | If
   | Else
@@ -123,6 +127,8 @@ scanKeyword "double"   = Just Double
 scanKeyword "char"     = Just Char
 scanKeyword "void"     = Just Void
 scanKeyword "sizeof"   = Just SizeOf
+scanKeyword "struct"   = Just Struct
+scanKeyword "union"    = Just Union
 scanKeyword "return"   = Just Return
 scanKeyword "if"       = Just If
 scanKeyword "else"     = Just Else
@@ -190,6 +196,8 @@ instance PrettyPrinter TokenType where
   pretty QuestionMark                 = "?"
   pretty Colon                        = ":"
   pretty Comma                        = ","
+  pretty Dot                          = "."
+  pretty Arrow                        = "->"
 
 instance PrettyPrinter IntegerConstantSuffix where
   pretty :: IntegerConstantSuffix -> Text
@@ -215,6 +223,8 @@ instance PrettyPrinter Keyword where
   pretty Char     = "char"
   pretty Void     = "void"
   pretty SizeOf   = "sizeof"
+  pretty Struct   = "struct"
+  pretty Union    = "union"
   pretty Return   = "return"
   pretty If       = "if"
   pretty Else     = "else"

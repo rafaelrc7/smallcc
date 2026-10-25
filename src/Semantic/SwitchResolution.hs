@@ -34,14 +34,17 @@ data SwitchState = SwitchState
 type SwitchResolver = StateT SwitchState (Except SemanticError)
 
 resolveSwitches :: TypeCheckResult TypeChecked -> Either SemanticError (TypeCheckResult SwitchResolved)
-resolveSwitches (TypeCheckResult program symbols) = do
+resolveSwitches (TypeCheckResult program symbols types) = do
   resolved <- runExcept (evalStateT (resolveProgram program) (SwitchState Nothing Nothing))
-  pure (TypeCheckResult resolved symbols)
+  pure (TypeCheckResult resolved symbols types)
 
 resolveProgram :: Program TypeChecked -> SwitchResolver (Program SwitchResolved)
 resolveProgram (Program declarations) = Program <$> mapM resolveDeclaration declarations
 resolveDeclaration :: Declaration TypeChecked -> SwitchResolver (Declaration SwitchResolved)
 resolveDeclaration declaration = case declaration of
+  AggregateDecl (AggregateDeclaration annotation kind tag members) ->
+    pure (AggregateDecl (AggregateDeclaration annotation kind tag
+      [MemberDeclaration memberAnnotation name typ | MemberDeclaration memberAnnotation name typ <- members]))
   FunDecl value -> FunDecl <$> resolveFunction value
   VarDecl value -> VarDecl <$> resolveVariable value
 
@@ -140,6 +143,8 @@ resolveExpression expression = case expression of
   StringLiteral annotation value -> pure (StringLiteral annotation value)
   SizeOf annotation operand -> SizeOf annotation <$> resolveExpression operand
   SizeOfType annotation typ -> pure (SizeOfType annotation typ)
+  Dot annotation base member -> Dot annotation <$> resolveExpression base <*> pure member
+  Arrow annotation base member -> Arrow annotation <$> resolveExpression base <*> pure member
 
 switchExpressionAnnotation :: Exp TypeChecked -> Typed ParsedNode
 switchExpressionAnnotation (Constant annotation _) = annotation
@@ -155,6 +160,8 @@ switchExpressionAnnotation (Subscript annotation _ _) = annotation
 switchExpressionAnnotation (StringLiteral annotation _) = annotation
 switchExpressionAnnotation (SizeOf annotation _) = annotation
 switchExpressionAnnotation (SizeOfType annotation _) = annotation
+switchExpressionAnnotation (Dot annotation _ _) = annotation
+switchExpressionAnnotation (Arrow annotation _ _) = annotation
 
 normalizeCaseConstant :: CType -> Constant -> Constant
 normalizeCaseConstant (IntegerType IntRank Signed) (IntegerConstant constant) =

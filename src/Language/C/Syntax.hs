@@ -14,8 +14,8 @@ import           Data.Text           (Text)
 import qualified Data.Text           as T
 import           GHC.Types           (Constraint, Type)
 import           Language.C.Constant (Constant (..))
-import           Language.C.Name     (Identifier, identifierText)
-import           Language.C.Type     (CType)
+import           Language.C.Name     (Identifier, TagName, identifierText)
+import           Language.C.Type     (AggregateKind, CType (AggregateType))
 import           Numeric.Natural     (Natural)
 import           Pretty              (PrettyPrinter (..), identLines, (<+>))
 
@@ -30,6 +30,24 @@ deriving instance (Forall Ord p) => Ord (Program p)
 data Declaration p
   = FunDecl (FunctionDeclaration p)
   | VarDecl (VarDeclaration p)
+  | AggregateDecl (AggregateDeclaration p)
+
+data AggregateDeclaration p = AggregateDeclaration (XAggregateDecl p) AggregateKind TagName [MemberDeclaration p]
+data MemberDeclaration p = MemberDeclaration (XMemberDecl p) Identifier CType
+
+deriving instance (Forall Show p) => Show (AggregateDeclaration p)
+deriving instance (Forall Eq p) => Eq (AggregateDeclaration p)
+deriving instance (Forall Ord p) => Ord (AggregateDeclaration p)
+deriving instance (Forall Show p) => Show (MemberDeclaration p)
+deriving instance (Forall Eq p) => Eq (MemberDeclaration p)
+deriving instance (Forall Ord p) => Ord (MemberDeclaration p)
+
+instance PrettyPrinter (AggregateDeclaration p) where
+  pretty (AggregateDeclaration _ kind tag members) = pretty (AggregateType kind tag) <>
+    (if null members then ";" else " {\n" <> T.concat (map (identLines . pretty) members) <> "};")
+
+instance PrettyPrinter (MemberDeclaration p) where
+  pretty (MemberDeclaration _ name typ) = pretty typ <+> pretty name <> ";\n"
 
 deriving instance (Forall Show p) => Show (Declaration p)
 deriving instance (Forall Eq p) => Eq (Declaration p)
@@ -134,6 +152,8 @@ data Exp p
   | StringLiteral (XStringLiteral p) Text
   | SizeOf (XSizeOf p) (Exp p)
   | SizeOfType (XSizeOfType p) CType
+  | Dot (XDot p) (Exp p) Identifier
+  | Arrow (XArrow p) (Exp p) Identifier
 
 deriving instance (Forall Show p) => Show (Exp p)
 deriving instance (Forall Eq p) => Eq (Exp p)
@@ -255,10 +275,14 @@ data ExtensionPoint
   | AtStringLiteral
   | AtSizeOf
   | AtSizeOfType
+  | AtAggregateDecl
+  | AtMemberDecl
+  | AtDot
+  | AtArrow
 
 type family X (p :: Type) (point :: ExtensionPoint) :: Type
 
-type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p), c (XSubscript p), c (XStringLiteral p), c (XSizeOf p), c (XSizeOfType p))
+type Forall (c :: Type -> Constraint) p = (c (XExpression p), c (XCompound p), c (XIf p), c (XSwitch p), c (XWhile p), c (XDoWhile p), c (XFor p), c (XGoto p), c (XContinue p), c (XBreak p), c (XReturn p), c (XNull p), c (XLabel p), c (XCase p), c (XCaseV p), c (XDefault p), c (XConstant p), c (XVar p), c (XCast p), c (XUnary p), c (XBinary p), c (XAssignment p), c (XConditional p), c (XVarDecl p), c (XFunDecl p), c (XFunctionCall p), c (XSubscript p), c (XStringLiteral p), c (XSizeOf p), c (XSizeOfType p), c (XAggregateDecl p), c (XMemberDecl p), c (XDot p), c (XArrow p))
 
 type XExpression p = X p 'AtExpression
 type XCompound p = X p 'AtCompound
@@ -290,6 +314,10 @@ type XSubscript p = X p 'AtSubscript
 type XStringLiteral p = X p 'AtStringLiteral
 type XSizeOf p = X p 'AtSizeOf
 type XSizeOfType p = X p 'AtSizeOfType
+type XAggregateDecl p = X p 'AtAggregateDecl
+type XMemberDecl p = X p 'AtMemberDecl
+type XDot p = X p 'AtDot
+type XArrow p = X p 'AtArrow
 
 -- PrettyPrinter Instance --
 
@@ -354,8 +382,9 @@ instance PrettyPrinter (ForInit p) where
 
 instance (PrettyPrinter (XCaseV p)) => PrettyPrinter (Declaration p) where
   pretty :: Declaration p -> Text
-  pretty (VarDecl decl) = pretty decl
-  pretty (FunDecl decl) = pretty decl
+  pretty (VarDecl decl)       = pretty decl
+  pretty (FunDecl decl)       = pretty decl
+  pretty (AggregateDecl decl) = pretty decl
 
 instance PrettyPrinter (VarDeclaration p) where
   pretty :: VarDeclaration p -> Text
@@ -377,6 +406,8 @@ instance PrettyPrinter (Exp p) where
   pretty (StringLiteral _ value) = "\"" <> value <> "\""
   pretty (SizeOf _ expression) = "sizeof(" <> pretty expression <> ")"
   pretty (SizeOfType _ typ) = "sizeof(" <> pretty typ <> ")"
+  pretty (Dot _ base member) = pretty base <> "." <> pretty member
+  pretty (Arrow _ base member) = pretty base <> "->" <> pretty member
   pretty (Cast _ typ expr) = "(" <> pretty typ <> ")" <> pretty expr
 
 instance PrettyPrinter UnaryOperator where

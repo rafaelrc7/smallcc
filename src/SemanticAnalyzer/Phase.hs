@@ -34,13 +34,13 @@ import qualified Language.C.Annotation as Annotation
 import           Language.C.Constant   (Constant)
 import           Language.C.Name       (LabelName)
 import           Language.C.Syntax     (Exp (..), ExtensionPoint (..), X,
-                                        XAssignment, XBinary, XBreak, XCase,
-                                        XCaseV, XCast, XConditional, XConstant,
-                                        XContinue, XDefault, XDoWhile, XFor,
-                                        XFunDecl, XFunctionCall, XGoto, XLabel,
-                                        XSizeOf, XSizeOfType, XStringLiteral,
-                                        XSubscript, XSwitch, XUnary, XVar,
-                                        XVarDecl, XWhile)
+                                        XArrow, XAssignment, XBinary, XBreak,
+                                        XCase, XCaseV, XCast, XConditional,
+                                        XConstant, XContinue, XDefault,
+                                        XDoWhile, XDot, XFor, XFunDecl,
+                                        XFunctionCall, XGoto, XLabel, XSizeOf,
+                                        XSizeOfType, XStringLiteral, XSubscript,
+                                        XSwitch, XUnary, XVar, XVarDecl, XWhile)
 import           Language.C.Type       (CType)
 import           Parser.Phase          (ParserX)
 
@@ -101,6 +101,8 @@ type family TypeCheckedX point where
   TypeCheckedX 'AtStringLiteral = Typed (ControlFlowResolvedX 'AtStringLiteral)
   TypeCheckedX 'AtSizeOf = Typed (ControlFlowResolvedX 'AtSizeOf)
   TypeCheckedX 'AtSizeOfType = Typed (ControlFlowResolvedX 'AtSizeOfType)
+  TypeCheckedX 'AtDot = Typed (ControlFlowResolvedX 'AtDot)
+  TypeCheckedX 'AtArrow = Typed (ControlFlowResolvedX 'AtArrow)
   TypeCheckedX 'AtFunDecl = Typed (ControlFlowResolvedX 'AtFunDecl)
   TypeCheckedX 'AtVarDecl = Typed (ControlFlowResolvedX 'AtVarDecl)
   TypeCheckedX 'AtCaseValue = Constant
@@ -110,7 +112,7 @@ type TypedExpressions p =
   ( HasType (XConstant p), HasType (XCast p), HasType (XVar p), HasType (XUnary p),
     HasType (XBinary p), HasType (XAssignment p), HasType (XConditional p),
     HasType (XFunctionCall p), HasType (XSubscript p), HasType (XStringLiteral p),
-    HasType (XSizeOf p), HasType (XSizeOfType p)
+    HasType (XSizeOf p), HasType (XSizeOfType p), HasType (XDot p), HasType (XArrow p)
   )
 
 type LowerablePhase p =
@@ -138,6 +140,8 @@ expressionType expression = case expression of
   StringLiteral annotation _   -> getType annotation
   SizeOf annotation _          -> getType annotation
   SizeOfType annotation _      -> getType annotation
+  Dot annotation _ _           -> getType annotation
+  Arrow annotation _ _         -> getType annotation
 
 class HasResolvedLabel annotation where
   resolvedLabel :: annotation -> LabelName

@@ -79,7 +79,10 @@ emitTopLevel (StaticVariable name global alignment constant) = do
           in if bits == 0
             then (".bss\n", ".zero 8\n")
             else (".data\n", ".quad " <> number bits <> "\n")
-      StaticArray values -> (".data\n", Text.concat (map emitStaticInitializer values))
+      StaticArray values -> case traverse zeroInitializerSize values of
+        Just sizes -> (".bss\n", ".zero " <> number (sum sizes) <> "\n")
+        Nothing -> (".data\n", Text.concat (map emitStaticInitializer values))
+      StaticZero bytes -> (".bss\n", ".zero " <> number bytes <> "\n")
 emitTopLevel (StaticConstant label alignment (CC.FloatingConstant constant)) =
   tell (".section .rodata\n" <> alignmentDirective <> ".L" <> identifierText label <> ":\n.quad " <> number (CC.floatingConstantBits constant) <> "\n")
   where
@@ -91,6 +94,7 @@ emitTopLevel (StaticString name value) =
 
 emitStaticInitializer :: StaticInitializer -> Text
 emitStaticInitializer initializer = case initializer of
+  StaticZero bytes -> ".zero " <> number bytes <> "\n"
   StaticAddress Nothing -> ".zero 8\n"
   StaticAddress (Just target) -> ".quad " <> identifierText target <> "\n"
   StaticArray values -> Text.concat (map emitStaticInitializer values)
@@ -102,6 +106,23 @@ emitStaticInitializer initializer = case initializer of
     IntegerConstant (CLong v) -> ".quad " <> number v <> "\n"
     IntegerConstant (CULong v) -> ".quad " <> number v <> "\n"
     FloatingConstant floating -> ".quad " <> number (CC.floatingConstantBits floating) <> "\n"
+-- Preserve negative zero: floating initializers are zero only when their bits are.
+zeroInitializerSize :: StaticInitializer -> Maybe Integer
+zeroInitializerSize initializer = case initializer of
+  StaticZero bytes -> Just bytes
+  StaticAddress Nothing -> Just 8
+  StaticAddress (Just _) -> Nothing
+  StaticArray values -> sum <$> traverse zeroInitializerSize values
+  StaticValue (FloatingConstant value)
+    | CC.floatingConstantBits value == 0 -> Just 8
+    | otherwise -> Nothing
+  StaticValue (IntegerConstant value)
+    | CC.constantInteger value /= 0 -> Nothing
+    | otherwise -> Just (case value of
+        CC.CChar _ -> 1; CC.CUChar _ -> 1
+        CInt _ -> 4; CUInt _ -> 4
+        CLong _ -> 8; CULong _ -> 8)
+
 emitInstruction :: Instruction -> Emitter ()
 emitInstruction instruction = case instruction of
   Mov (IntegerFormat width) source destination ->
@@ -202,12 +223,18 @@ emitFloatingOperand operand = case operand of
   Memory memory -> emitMemoryOperand memory
 
 emitMemoryOperand :: MemoryOperand -> Emitter ()
-emitMemoryOperand memory = case memory of
-  Stack offset      -> tell (number (getStackOffset offset) <> "(%rbp)")
-  Data name         -> tell (identifierText name <> "(%rip)")
-  LocalData name    -> tell (".L" <> identifierText name <> "(%rip)")
-  Indirect register -> tell ("(" <> registerName Quadword register <> ")")
-  Pseudo _          -> error "pseudo register reached assembly emission"
+emitMemoryOperand = emitAt 0
+  where
+    emitAt displacement memory = case memory of
+      Displaced base offset -> emitAt (displacement + offset) base
+      Stack offset -> tell (number (getStackOffset offset + displacement) <> "(%rbp)")
+      Data name -> tell (identifierText name <> addend displacement <> "(%rip)")
+      LocalData name -> tell (".L" <> identifierText name <> addend displacement <> "(%rip)")
+      Indirect register -> tell ((if displacement == 0 then "" else number displacement) <> "(" <> registerName Quadword register <> ")")
+      Pseudo _ -> error "pseudo register reached assembly emission"
+    addend 0 = ""
+    addend value | value > 0 = "+" <> number value
+                 | otherwise = number value
 
 suffix :: Width -> Text
 suffix Byte     = "b"

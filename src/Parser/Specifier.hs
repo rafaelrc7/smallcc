@@ -8,13 +8,16 @@ import           Control.Applicative  (Alternative (..), some)
 import           Control.Monad.Except (throwError)
 import           Data.Functor         (($>))
 import           Data.List            (sort)
+import           Language.C.Name      (TagName (..), identifierText)
 import           Language.C.Source    (SourceSpan)
 import           Language.C.Syntax    (StorageClass (..))
-import           Language.C.Type      (CType (..), CharacterKind (..),
+import           Language.C.Type      (AggregateKind (..), CType (..),
+                                       CharacterKind (..),
                                        FloatingRank (DoubleRank),
                                        IntegerRank (..), Signedness (..))
 import qualified Lexer.Token          as Token
-import           Parser.Core          (Parser, currentSpan, expect)
+import           Parser.Core          (Parser, currentSpan, expect,
+                                       parseIdentifier)
 import           Parser.Error         (ParserErrorKind (..), parserDiagnostic)
 
 data DeclarationSpecifier
@@ -30,6 +33,7 @@ data TypeSpecifier
   | DoubleSpecifier
   | CharSpecifier
   | VoidSpecifier
+  | AggregateSpecifier AggregateKind TagName
   deriving (Show, Eq, Ord)
 
 parseTypeSpecifier :: Parser TypeSpecifier
@@ -41,6 +45,8 @@ parseTypeSpecifier =
   <|> (expect (Token.Keyword Token.Double)   $> DoubleSpecifier)
   <|> (expect (Token.Keyword Token.Char)     $> CharSpecifier)
   <|> (expect (Token.Keyword Token.Void)     $> VoidSpecifier)
+  <|> (AggregateSpecifier StructureKind <$> (expect (Token.Keyword Token.Struct) *> (TagName . identifierText <$> parseIdentifier)))
+  <|> (AggregateSpecifier UnionKind <$> (expect (Token.Keyword Token.Union) *> (TagName . identifierText <$> parseIdentifier)))
 
 parseStorageSpecifier :: Parser StorageClass
 parseStorageSpecifier =
@@ -70,6 +76,7 @@ parseTypeSpecifiers = do
 normalizeType :: SourceSpan -> [TypeSpecifier] -> Parser CType
 normalizeType span' [] = throwError (parserDiagnostic (Just span') MissingTypeSpecifier)
 normalizeType _ [VoidSpecifier] = pure VoidType
+normalizeType _ [AggregateSpecifier kind tag] = pure (AggregateType kind tag)
 
 -- Integer types
 ---- int

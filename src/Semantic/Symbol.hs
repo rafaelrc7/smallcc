@@ -9,6 +9,7 @@ where
 
 import           Data.Map            (Map)
 import qualified Data.Map            as Map
+import           Data.Text           (Text)
 import           Language.C.Constant (Constant)
 import           Language.C.Name     (Identifier)
 import           Language.C.Type     (CType)
@@ -31,6 +32,8 @@ data InitialValue
   = Initial Constant
   | InitialPointer Identifier
   | InitialArray [InitialValue]
+  | InitialZero Integer
+  | InitialString Text
   | Tentative
   | NoInitializer
   deriving (Show, Eq)

@@ -9,13 +9,15 @@ module Semantic.TypeChecking
 where
 
 import           Control.Category            ((>>>))
-import           Control.Monad               (unless, void, when, zipWithM)
+import           Control.Monad               (foldM, unless, void, when,
+                                              zipWithM)
 import           Control.Monad.Except        (Except, MonadError (throwError),
                                               runExcept)
 import           Control.Monad.State.Strict  (StateT, gets, modify', runStateT)
 import           Data.Char                   (ord)
 import qualified Data.Map                    as Map
 import           Data.Maybe                  (fromMaybe, isJust)
+import qualified Data.Set                    as Set
 import qualified Data.Text                   as Text
 import           Language.C.Annotation       (HasType (getType), Typed (..),
                                               TypedAssignment (..),
@@ -23,25 +25,29 @@ import           Language.C.Annotation       (HasType (getType), Typed (..),
 import           Language.C.Constant         (CIntegerConstant (CChar, CInt, CUChar),
                                               Constant (..), constantInteger,
                                               constantType, zeroConstant)
+import           Language.C.Layout
 import           Language.C.Name             (Identifier)
 import           Language.C.Source           (HasSourceSpan)
-import           Language.C.Syntax           (AssignmentOperator (..),
+import           Language.C.Syntax           (AggregateDeclaration (..),
+                                              AssignmentOperator (..),
                                               BinaryOperator (..), Block (..),
                                               BlockItem (..), Declaration (..),
                                               Exp (..), ForInit (..),
                                               FunctionDeclaration (..),
                                               Initializer (..), Label (..),
+                                              MemberDeclaration (..),
                                               Program (..), Statement (..),
                                               StorageClass (..),
                                               UnaryOperator (..),
                                               UnlabeledStatement (..),
                                               VarDeclaration (..))
-import           Language.C.Type             (CType (..), CharacterKind (..),
+import           Language.C.Type             (AggregateKind (..), CType (..),
+                                              CharacterKind (..),
                                               IntegerRank (..), Signedness (..),
-                                              getCommonType, isArrayType,
-                                              isCompletePointer, isCompleteType,
-                                              isIntegerType, isNumberType,
-                                              isPointerType, isScalarType)
+                                              TypeSize (..), getCommonType,
+                                              isArrayType, isIntegerType,
+                                              isNumberType, isPointerType,
+                                              isScalarType)
 import           Parser.Phase                (ParsedDeclaration (parsedDeclarationType),
                                               ParsedNode)
 import           Semantic.ConstantEvaluation (evaluateConstant)
@@ -53,24 +59,27 @@ import           SemanticAnalyzer.Phase      (ControlFlowResolved, TypeChecked)
 
 data TypeCheckResult p = TypeCheckResult
   { typedProgram :: Program p,
-    symbolTable  :: SymbolTable
+    symbolTable  :: SymbolTable,
+    typeTable    :: TypeTable
   }
 
 data TypeCheckerState = TypeCheckerState
   { typeCheckerSymbolTable :: SymbolTable
   , typeCheckerCurrentFunc :: Maybe (Identifier, CType)
+  , typeCheckerTypes       :: TypeTable
   }
 
 emptyState :: TypeCheckerState
-emptyState = TypeCheckerState Map.empty Nothing
+emptyState = TypeCheckerState Map.empty Nothing Map.empty
 
 type TypeChecker = StateT TypeCheckerState (Except SemanticError)
 
 convertTo :: CType -> Exp TypeChecked -> TypeChecker (Exp TypeChecked)
 convertTo targetType expr = do
+  table <- gets typeCheckerTypes
   if getExpressionType expr == targetType
     then pure expr
-    else if canImplicitlyConvert targetType expr
+    else if canImplicitlyConvert table targetType expr
     then pure $
       Cast
         (Typed (typedPrevious (typedExpressionAnnotation expr)) targetType RValue)
@@ -81,25 +90,28 @@ convertTo targetType expr = do
 typeCheck :: Program ControlFlowResolved -> Either SemanticError (TypeCheckResult TypeChecked)
 typeCheck program = runExcept $ do
   (program', state) <- runStateT (checkProgram program) emptyState
-  pure (TypeCheckResult program' (typeCheckerSymbolTable state))
+  pure (TypeCheckResult program' (typeCheckerSymbolTable state) (typeCheckerTypes state))
 
 checkProgram  :: Program ControlFlowResolved -> TypeChecker (Program TypeChecked)
 checkProgram (Program declarations) = Program <$> mapM checkFileDeclaration declarations
 
 checkFileDeclaration :: Declaration ControlFlowResolved -> TypeChecker (Declaration TypeChecked)
 checkFileDeclaration declaration = case declaration of
-  FunDecl value -> FunDecl <$> checkFunction value
-  VarDecl value -> VarDecl <$> checkFileVariable value
+  AggregateDecl value -> AggregateDecl <$> checkAggregate value
+  FunDecl value       -> FunDecl <$> checkFunction value
+  VarDecl value       -> VarDecl <$> checkFileVariable value
 
 checkLocalDeclaration :: Declaration ControlFlowResolved -> TypeChecker (Declaration TypeChecked)
 checkLocalDeclaration declaration = case declaration of
-  FunDecl value -> FunDecl <$> checkLocalFunction value
-  VarDecl value -> VarDecl <$> checkLocalVariable value
+  AggregateDecl value -> AggregateDecl <$> checkAggregate value
+  FunDecl value       -> FunDecl <$> checkLocalFunction value
+  VarDecl value       -> VarDecl <$> checkLocalVariable value
 
 validateType :: HasSourceSpan annotation => annotation -> CType -> TypeChecker ()
 validateType annotation typ = case typ of
   ArrayType element _ -> do
-    unless (isCompleteType element) (throwError (semanticError annotation IncompatibleTypes))
+    complete <- gets ((`isCompleteType` element) . typeCheckerTypes)
+    unless complete (throwError (semanticError annotation IncompatibleTypes))
     validateType annotation element
   PointerType element -> validateType annotation element
   FunctionType parameters result -> do
@@ -110,7 +122,30 @@ validateType annotation typ = case typ of
 validateObjectType :: HasSourceSpan annotation => annotation -> CType -> TypeChecker ()
 validateObjectType annotation typ = do
   validateType annotation typ
-  unless (isCompleteType typ) (throwError (semanticError annotation IncompatibleTypes))
+  complete <- gets ((`isCompleteType` typ) . typeCheckerTypes)
+  unless complete (throwError (semanticError annotation IncompatibleTypes))
+
+checkAggregate :: AggregateDeclaration ControlFlowResolved -> TypeChecker (AggregateDeclaration TypeChecked)
+checkAggregate (AggregateDeclaration annotation kind tag members) = do
+  table <- gets typeCheckerTypes
+  unless (null members) $ do
+    when (Map.member tag table) (throwError (semanticError annotation IncompatibleTypes))
+    _ <- foldM (\names (MemberDeclaration memberAnnotation name typ) -> do
+      when (Set.member name names) (throwError (semanticError memberAnnotation IncompatibleTypes))
+      validateObjectType memberAnnotation typ
+      pure (Set.insert name names)) Set.empty members
+    let place (size, alignment, entries) (MemberDeclaration _ name typ) =
+          case (typeSize table typ, typeAlignment table typ) of
+            (Just (TypeSize bytes), Just memberAlignment) ->
+              let offset = if kind == UnionKind then 0 else roundUp memberAlignment size
+                  nextSize = if kind == UnionKind then max size bytes else offset + bytes
+              in (nextSize, max alignment memberAlignment, entries <> [MemberLayout name typ offset])
+            _ -> error "validated member has no layout"
+        (finalSize, finalAlignment, finalEntries) = foldl place (0, 1, []) members
+        layout = AggregateLayout (TypeSize (roundUp finalAlignment finalSize)) finalAlignment finalEntries
+    modify' (\state -> state {typeCheckerTypes = Map.insert tag layout table})
+  pure (AggregateDeclaration annotation kind tag
+    [MemberDeclaration memberAnnotation name typ | MemberDeclaration memberAnnotation name typ <- members])
 
 adjustParameterType :: CType -> CType
 adjustParameterType (ArrayType element _) = PointerType element
@@ -118,6 +153,7 @@ adjustParameterType typ                   = typ
 
 checkFunction  :: FunctionDeclaration ControlFlowResolved -> TypeChecker (FunctionDeclaration TypeChecked)
 checkFunction (FunctionDeclaration annotation name parameters body storage) = do
+  table <- gets typeCheckerTypes
   symbols <- gets typeCheckerSymbolTable
   let parsedType = parsedDeclarationType annotation
       declared = case parsedType of
@@ -128,6 +164,8 @@ checkFunction (FunctionDeclaration annotation name parameters body storage) = do
   case declared of
     FunctionType parameterTypes returnType | length parameterTypes == length parameters -> do
       when (VoidType `elem` parameterTypes) (throwError (semanticError annotation IncompatibleTypes))
+      when (hasBody && (any (not . isCompleteType table) parameterTypes || (returnType /= VoidType && not (isCompleteType table returnType))))
+        (throwError (semanticError annotation IncompatibleTypes))
       (defined, global) <- case Map.lookup name symbols of
         Nothing -> pure (hasBody, storage /= Just Static)
         Just (Symbol oldType (FunctionAttrs oldDefined oldGlobal)) -> do
@@ -156,7 +194,8 @@ checkLocalFunction declaration@(FunctionDeclaration annotation _ _ _ storage) = 
 checkFileVariable :: VarDeclaration ControlFlowResolved -> TypeChecker (VarDeclaration TypeChecked)
 checkFileVariable (VarDeclaration annotation name initialiser storage) = do
   let declared = parsedDeclarationType annotation
-  validateObjectType annotation declared
+  validateType annotation declared
+  when (storage /= Just Extern || isJust initialiser) (validateObjectType annotation declared)
 
   symbols <- gets typeCheckerSymbolTable
 
@@ -202,7 +241,8 @@ checkFileVariable (VarDeclaration annotation name initialiser storage) = do
 checkLocalVariable :: VarDeclaration ControlFlowResolved -> TypeChecker (VarDeclaration TypeChecked)
 checkLocalVariable (VarDeclaration annotation name initialiser storage) = do
   let declared = parsedDeclarationType annotation
-  validateObjectType annotation declared
+  validateType annotation declared
+  when (storage /= Just Extern) (validateObjectType annotation declared)
   initialiser' <- case storage of
     Nothing -> do
       addSymbol name (Symbol declared LocalAttrs)
@@ -244,41 +284,46 @@ checkLocalVariable (VarDeclaration annotation name initialiser storage) = do
       name initialiser' storage
 
 mergeInitial :: HasSourceSpan annotation => annotation -> InitialValue -> InitialValue -> TypeChecker InitialValue
-mergeInitial annotation old new = case (old, new) of
-  (InitialArray _, InitialArray _) -> throwError (semanticError annotation IncompatibleTypes)
-  (Initial _, Initial _) -> throwError (semanticError annotation IncompatibleTypes)
-  (InitialPointer _, InitialPointer _) -> throwError (semanticError annotation IncompatibleTypes)
-  (Initial _, InitialPointer _) -> throwError (semanticError annotation IncompatibleTypes)
-  (InitialPointer _, Initial _) -> throwError (semanticError annotation IncompatibleTypes)
-  (Initial _, _) -> pure old
-  (InitialPointer _, _) -> pure old
-  (InitialArray _, _) -> pure old
-  (_, Initial _) -> pure new
-  (_, InitialPointer _) -> pure new
-  (_, InitialArray _) -> pure new
-  (Tentative, _) -> pure Tentative
-  (_, Tentative) -> pure Tentative
-  (NoInitializer, NoInitializer) -> pure NoInitializer
+mergeInitial annotation old new
+  | explicit old && explicit new = throwError (semanticError annotation IncompatibleTypes)
+  | explicit old = pure old
+  | explicit new = pure new
+  | old == Tentative || new == Tentative = pure Tentative
+  | otherwise = pure NoInitializer
+  where
+    explicit Tentative     = False
+    explicit NoInitializer = False
+    explicit _             = True
 
 constantOrError :: Exp TypeChecked -> TypeChecker Constant
 constantOrError expression =
-  either throwError pure (evaluateConstant expression)
+  gets typeCheckerTypes >>= \table -> either throwError pure (evaluateConstant table expression)
 
 staticInitialOrError :: CType -> Initializer TypeChecked -> TypeChecker InitialValue
-staticInitialOrError declared (SingleInitializer expression)
-  | isPointerType declared && isNullPointerValue expression =
-      pure (Initial (IntegerConstant (CInt 0)))
-  | isPointerType declared
-  , Cast _ PointerType {} operand <- expression
-  , isPointerType (getExpressionType operand) =
-      staticInitialOrError declared (SingleInitializer operand)
-  | isPointerType declared
-  , Unary _ AddressOf (Var _ name) <- expression = do
+staticInitialOrError declared (SingleInitializer expression) = do
+  table <- gets typeCheckerTypes
+  case expression of
+    _ | isPointerType declared && isNullPointerValue table expression -> pure (InitialZero 8)
+    Cast _ PointerType {} operand | isPointerType (getExpressionType operand) -> staticInitialOrError declared (SingleInitializer operand)
+    Cast _ PointerType {} (StringLiteral _ value) -> pure (InitialString value)
+    Unary _ AddressOf (Var _ name) | isPointerType declared -> do
       symbol <- lookupSymbolAt (typedExpressionAnnotation expression) name
       case symbolAttrs symbol of
         StaticAttrs {} -> pure (InitialPointer name)
         _ -> throwError (semanticError (typedExpressionAnnotation expression) NotConstantExpression)
-  | otherwise = Initial <$> constantOrError expression
+    _ -> Initial <$> constantOrError expression
+staticInitialOrError typ@(AggregateType kind _) (CompoundInitializer initializers) = do
+  table <- gets typeCheckerTypes
+  case lookupAggregate table typ of
+    Nothing -> error "validated initializer has no aggregate layout"
+    Just layout -> do
+      let members = if kind == UnionKind then take 1 (aggregateMembers layout) else aggregateMembers layout
+      (end, values) <- foldM (\(offset, values) (member, initial) -> do
+        value <- staticInitialOrError (memberType member) initial
+        let size = maybe 0 typeSizeBytes (typeSize table (memberType member))
+        pure (memberOffset member + size, values <> [InitialZero (memberOffset member - offset), value]))
+        (0, []) (zip members initializers)
+      pure (InitialArray (values <> [InitialZero (typeSizeBytes (aggregateSize layout) - end)]))
 staticInitialOrError (ArrayType element count) (CompoundInitializer initializers) = do
   values <- mapM (staticInitialOrError element) initializers
   zeros <- mapM (const (zeroInitial element)) [toInteger (length values) .. count - 1]
@@ -287,8 +332,13 @@ staticInitialOrError _ (CompoundInitializer _) = error "TACKY invariant violated
 
 zeroInitial :: CType -> TypeChecker InitialValue
 zeroInitial typ = case typ of
+  AggregateType {} -> do
+    table <- gets typeCheckerTypes
+    case typeSize table typ of
+      Just (TypeSize bytes) -> pure (InitialZero bytes)
+      Nothing               -> error "incomplete zero initializer"
   ArrayType element count -> InitialArray <$> mapM (const (zeroInitial element)) [1 .. count]
-  PointerType _ -> pure (Initial (IntegerConstant (CInt 0)))
+  PointerType _ -> pure (InitialZero 8)
   _ -> maybe (error "TACKY invariant violated: non-object zero initializer") (pure . Initial) (zeroConstant typ)
 
 addSymbol :: Identifier -> Symbol -> TypeChecker ()
@@ -358,10 +408,15 @@ checkLabel label = case label of
   Default annotation       -> pure (Default annotation)
 
 checkExpression :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
-checkExpression expression = checkExpressionRaw expression >>= decayArray
+checkExpression expression = do
+  checked <- checkExpressionRaw expression
+  table <- gets typeCheckerTypes
+  case getExpressionType checked of
+    typ@AggregateType {} | not (isCompleteType table typ) -> throwError (semanticError (typedExpressionAnnotation checked) IncompatibleTypes)
+    _ -> decayArray checked
 
 checkExpressionRaw :: Exp ControlFlowResolved -> TypeChecker (Exp TypeChecked)
-checkExpressionRaw expression = case expression of
+checkExpressionRaw expression = gets typeCheckerTypes >>= \table -> case expression of
   Constant annotation value -> do
     let typ = constantType value
         annotation' = Typed annotation typ RValue
@@ -386,11 +441,23 @@ checkExpressionRaw expression = case expression of
 
   SizeOf annotation operand -> do
     operand' <- checkExpressionRaw operand
-    unless (isCompleteType (getExpressionType operand')) (throwError (semanticError annotation IncompatibleTypes))
+    unless (isCompleteType table (getExpressionType operand')) (throwError (semanticError annotation IncompatibleTypes))
     pure (SizeOf (Typed annotation (IntegerType LongRank Unsigned) RValue) operand')
   SizeOfType annotation typ -> do
     validateObjectType annotation typ
     pure (SizeOfType (Typed annotation (IntegerType LongRank Unsigned) RValue) typ)
+  Dot annotation base member -> do
+    base' <- checkExpression base
+    case lookupMember table (getExpressionType base') member of
+      Just layout -> pure (Dot (Typed annotation (memberType layout) (expressionCategory base')) base' member)
+      Nothing -> throwError (semanticError annotation IncompatibleTypes)
+  Arrow annotation base member -> do
+    base' <- checkExpression base
+    case getExpressionType base' of
+      PointerType typ -> case lookupMember table typ member of
+        Just layout -> pure (Arrow (Typed annotation (memberType layout) LValue) base' member)
+        Nothing -> throwError (semanticError annotation IncompatibleTypes)
+      _ -> throwError (semanticError annotation IncompatibleTypes)
 
   Unary annotation Negate operand -> do
     operand' <- checkNumber operand
@@ -412,7 +479,7 @@ checkExpressionRaw expression = case expression of
       _ -> throwError (semanticError annotation IncompatibleTypes)
   Unary annotation (UnaryAssignmentOperator op) operand -> do
     operand' <- checkLValue operand
-    unless (isNumberType (getExpressionType operand') || isCompletePointer (getExpressionType operand'))
+    unless (isNumberType (getExpressionType operand') || isCompletePointer table (getExpressionType operand'))
       (throwError (semanticError annotation IncompatibleTypes))
     let typ = getExpressionType operand'
     pure $ Unary (Typed annotation typ RValue) (UnaryAssignmentOperator op) operand'
@@ -455,11 +522,11 @@ checkExpressionRaw expression = case expression of
     where
       pointerArithmetic exp1' exp2'
         | isNumberType typ1 && isNumberType typ2 = commonTypedExp Nothing exp1' exp2'
-        | isCompletePointer typ1 && isIntegerType typ2 =
+        | isCompletePointer table typ1 && isIntegerType typ2 =
             pure (Binary (Typed annotation typ1 RValue) operator exp1' exp2')
-        | operator == Add && isIntegerType typ1 && isCompletePointer typ2 =
+        | operator == Add && isIntegerType typ1 && isCompletePointer table typ2 =
             pure (Binary (Typed annotation typ2 RValue) operator exp1' exp2')
-        | operator == Subtract && typ1 == typ2 && isCompletePointer typ1 =
+        | operator == Subtract && typ1 == typ2 && isCompletePointer table typ1 =
             pure (Binary (Typed annotation (IntegerType LongRank Signed) RValue) operator exp1' exp2')
         | otherwise = throwError (semanticError annotation IncompatibleTypes)
         where
@@ -487,7 +554,7 @@ checkExpressionRaw expression = case expression of
       comparisonTypedExp exp1' exp2'
         | isNumberType typ1 && isNumberType typ2 = commonTypedExp (Just intType) exp1' exp2'
         | operator `elem` [EqualsTo, NotEqualsTo]
-        , Just typ <- commonPointerType exp1' exp2' = do
+        , Just typ <- commonPointerType table exp1' exp2' = do
             left <- convertTo typ exp1'
             right <- convertTo typ exp2'
             pure (Binary (Typed annotation intType RValue) operator left right)
@@ -504,7 +571,7 @@ checkExpressionRaw expression = case expression of
     right' <- checkExpression right
 
     let leftType = getExpressionType left'
-    unless (isScalarType leftType) (throwError (semanticError annotation InvalidLHS))
+    unless (isScalarType leftType || (operator == Assign && isAggregateType leftType)) (throwError (semanticError annotation InvalidLHS))
 
     (operationType, right'') <- case operator of
       Assign -> do
@@ -538,7 +605,7 @@ checkExpressionRaw expression = case expression of
 
       pointerOrArithmeticAssignment lhs rhs = do
         case (getExpressionType lhs, getExpressionType rhs) of
-          (pointer@PointerType {}, typ) | isCompletePointer pointer && isIntegerType typ -> pure (pointer, rhs)
+          (pointer@PointerType {}, typ) | isCompletePointer table pointer && isIntegerType typ -> pure (pointer, rhs)
           _ -> arithmeticAssignment lhs rhs
 
       arithmeticAssignment lhs rhs = do
@@ -564,7 +631,7 @@ checkExpressionRaw expression = case expression of
     condition' <- checkScalar condition
     consequent' <- checkExpression consequent
     alternative' <- checkExpression alternative
-    case conditionalType consequent' alternative' of
+    case conditionalType table consequent' alternative' of
       Nothing -> throwError (semanticError  annotation  IncompatibleTypes)
       Just typ -> do
         consequent'' <- convertTo typ consequent'
@@ -574,6 +641,8 @@ checkExpressionRaw expression = case expression of
   FunctionCall annotation name arguments ->
     lookupSymbolAt annotation name >>= (symbolType >>> \case
       FunctionType parameterTypes resultType -> do
+        when (resultType /= VoidType && not (isCompleteType table resultType)) (throwError (semanticError annotation IncompatibleTypes))
+        when (any (not . isCompleteType table) parameterTypes) (throwError (semanticError annotation IncompatibleTypes))
         when (length parameterTypes /= length arguments) $
           throwError (semanticError annotation IncompatibleTypes)
         arguments' <- mapM checkExpression arguments >>= zipWithM convertTo parameterTypes
@@ -584,9 +653,9 @@ checkExpressionRaw expression = case expression of
     array' <- checkExpression array
     index' <- checkExpression index
     case (getExpressionType array', getExpressionType index') of
-      (PointerType element, indexType) | isCompleteType element && isIntegerType indexType ->
+      (PointerType element, indexType) | isCompleteType table element && isIntegerType indexType ->
         pure (Subscript (Typed annotation element LValue) array' index')
-      (indexType, PointerType element) | isIntegerType indexType && isCompleteType element ->
+      (indexType, PointerType element) | isIntegerType indexType && isCompleteType table element ->
         pure (Subscript (Typed annotation element LValue) index' array')
       _ -> throwError (semanticError annotation IncompatibleTypes)
 
@@ -659,6 +728,17 @@ checkInitializer declared initializer = case initializer of
     _ -> SingleInitializer <$> (checkExpression expression >>= convertTo declared)
   SingleInitializer expression -> SingleInitializer <$> (checkExpression expression >>= convertTo declared)
   CompoundInitializer initializers -> case declared of
+    AggregateType kind _ -> do
+      table <- gets typeCheckerTypes
+      case lookupAggregate table declared of
+        Nothing -> initializerTypeError initializers
+        Just layout -> do
+          let members = if kind == UnionKind then take 1 (aggregateMembers layout) else aggregateMembers layout
+          when (length initializers > length members) (initializerTypeError initializers)
+          explicit <- zipWithM (checkInitializer . memberType) members initializers
+          let firstAnnotation = initializerAnnotation initializers
+          omitted <- mapM (zeroInitializer firstAnnotation . memberType) (drop (length initializers) members)
+          pure (CompoundInitializer (explicit <> omitted))
     ArrayType element arrayLength -> do
       when (toInteger (length initializers) > arrayLength) (initializerTypeError initializers)
       CompoundInitializer <$> mapM (checkInitializer element) initializers
@@ -670,6 +750,10 @@ checkInitializer declared initializer = case initializer of
       throwError (semanticError (typedExpressionAnnotation checked) IncompatibleTypes)
     initializerTypeError (CompoundInitializer nested : _) = initializerTypeError nested
 
+    initializerAnnotation (SingleInitializer expression : _) = parsedAnnotation expression
+    initializerAnnotation (CompoundInitializer nested : _) = initializerAnnotation nested
+    initializerAnnotation [] = error "empty initializer"
+
     characterInitializer annotation characterKind character =
       SingleInitializer (Constant (Typed annotation (CharacterType characterKind) RValue)
         (IntegerConstant (characterConstant characterKind (ord character))))
@@ -677,13 +761,14 @@ checkInitializer declared initializer = case initializer of
     characterConstant UnsignedCharacter = CUChar . fromInteger . toInteger
     characterConstant _                 = CChar . fromInteger . toInteger
 
-canImplicitlyConvert :: CType -> Exp TypeChecked -> Bool
-canImplicitlyConvert target expr
+canImplicitlyConvert :: TypeTable -> CType -> Exp TypeChecked -> Bool
+canImplicitlyConvert table target expr
+  | target == source && isAggregateType target = True
   | isNumberType target && isNumberType source = True
   | isVoidPointer target && isPointerType source = True
   | isPointerType target && isVoidPointer source = True
   | target == source && isPointerType target = True
-  | isPointerType target && isNullPointerConstant expr = True
+  | isPointerType target && isNullPointerConstant table expr = True
   | otherwise = False
   where
     source = getExpressionType expr
@@ -700,23 +785,24 @@ unlessExplicitCast annotation target expr
   where
     source = getExpressionType expr
 
-isNullPointerConstant :: Exp TypeChecked -> Bool
-isNullPointerConstant expression
+isNullPointerConstant :: TypeTable -> Exp TypeChecked -> Bool
+isNullPointerConstant table expression
   | not (isIntegerType (getExpressionType expression)) = False
-  | otherwise = case evaluateConstant expression of
+  | otherwise = case evaluateConstant table expression of
       Right (IntegerConstant value) -> constantInteger value == 0
       _                             -> False
 
-isNullPointerValue :: Exp TypeChecked -> Bool
-isNullPointerValue (Cast _ PointerType {} expression) = isNullPointerValue expression
-isNullPointerValue expression = isNullPointerConstant expression
+isNullPointerValue :: TypeTable -> Exp TypeChecked -> Bool
+isNullPointerValue table (Cast _ PointerType {} expression) = isNullPointerValue table expression
+isNullPointerValue table expression = isNullPointerConstant table expression
 
-conditionalType :: Exp TypeChecked -> Exp TypeChecked -> Maybe CType
-conditionalType consequent alternative
+conditionalType :: TypeTable -> Exp TypeChecked -> Exp TypeChecked -> Maybe CType
+conditionalType table consequent alternative
+  | consequentType == alternativeType && isAggregateType consequentType = Just consequentType
   | consequentType == VoidType && alternativeType == VoidType = Just VoidType
   | isNumberType consequentType && isNumberType alternativeType =
       getCommonType consequentType alternativeType
-  | otherwise = commonPointerType consequent alternative
+  | otherwise = commonPointerType table consequent alternative
   where
     consequentType = getExpressionType consequent
     alternativeType = getExpressionType alternative
@@ -725,11 +811,11 @@ isVoidPointer :: CType -> Bool
 isVoidPointer (PointerType VoidType) = True
 isVoidPointer _                      = False
 
-commonPointerType :: Exp TypeChecked -> Exp TypeChecked -> Maybe CType
-commonPointerType left right
+commonPointerType :: TypeTable -> Exp TypeChecked -> Exp TypeChecked -> Maybe CType
+commonPointerType table left right
   | leftType == rightType && isPointerType leftType = Just leftType
-  | isPointerType leftType && isNullPointerConstant right = Just leftType
-  | isNullPointerConstant left && isPointerType rightType = Just rightType
+  | isPointerType leftType && isNullPointerConstant table right = Just leftType
+  | isNullPointerConstant table left && isPointerType rightType = Just rightType
   | isVoidPointer leftType && isPointerType rightType = Just leftType
   | isPointerType leftType && isVoidPointer rightType = Just rightType
   | otherwise = Nothing
@@ -765,3 +851,41 @@ typedExpressionAnnotation expression = case expression of
   StringLiteral annotation _   -> annotation
   SizeOf annotation _          -> annotation
   SizeOfType annotation _      -> annotation
+  Dot annotation _ _           -> annotation
+  Arrow annotation _ _         -> annotation
+
+isAggregateType :: CType -> Bool
+isAggregateType AggregateType {} = True
+isAggregateType _                = False
+
+parsedAnnotation :: Exp ControlFlowResolved -> ParsedNode
+parsedAnnotation expression = case expression of
+  Constant annotation _        -> annotation
+  Var annotation _             -> annotation
+  Cast annotation _ _          -> annotation
+  Unary annotation _ _         -> annotation
+  Binary annotation _ _ _      -> annotation
+  Assignment annotation _ _ _  -> annotation
+  Conditional annotation _ _ _ -> annotation
+  FunctionCall annotation _ _  -> annotation
+  Subscript annotation _ _     -> annotation
+  StringLiteral annotation _   -> annotation
+  SizeOf annotation _          -> annotation
+  SizeOfType annotation _      -> annotation
+  Dot annotation _ _           -> annotation
+  Arrow annotation _ _         -> annotation
+
+zeroInitializer :: ParsedNode -> CType -> TypeChecker (Initializer TypeChecked)
+zeroInitializer annotation typ = case typ of
+  ArrayType element count -> CompoundInitializer <$> mapM (const (zeroInitializer annotation element)) [1 .. count]
+  AggregateType kind _ -> do
+    table <- gets typeCheckerTypes
+    case lookupAggregate table typ of
+      Just layout -> CompoundInitializer <$> mapM (zeroInitializer annotation . memberType)
+        (if kind == UnionKind then take 1 (aggregateMembers layout) else aggregateMembers layout)
+      Nothing -> throwError (semanticError annotation IncompatibleTypes)
+  PointerType {} -> pure (SingleInitializer (Cast (Typed annotation typ RValue) typ
+    (Constant (Typed annotation (IntegerType IntRank Signed) RValue) (IntegerConstant (CInt 0)))))
+  _ -> case zeroConstant typ of
+    Just value -> pure (SingleInitializer (Constant (Typed annotation typ RValue) value))
+    Nothing -> throwError (semanticError annotation IncompatibleTypes)

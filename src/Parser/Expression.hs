@@ -124,6 +124,8 @@ isTypeSpecifier token = token `elem`
   , Token.Keyword Token.Double
   , Token.Keyword Token.Char
   , Token.Keyword Token.Void
+  , Token.Keyword Token.Struct
+  , Token.Keyword Token.Union
   ]
 
 parseCastExpression :: Parser (Exp ParserPhase)
@@ -144,6 +146,11 @@ parsePostfixExpression :: Parser (Exp ParserPhase)
 parsePostfixExpression = parsePrimaryExpression >>= consumePostfix
   where
     consumePostfix expression = peekToken >>= \case
+      Just token | tokenType token `elem` [Token.Dot, Token.Arrow] -> do
+        _ <- consumeToken
+        (member, span') <- withSpan parseIdentifier
+        let annotation = ParsedNode (expressionSpan expression `through` span')
+        consumePostfix (if tokenType token == Token.Dot then Dot annotation expression member else Arrow annotation expression member)
       Just token | tokenType token == Token.OpenBracket -> do
         _ <- consumeToken
         index <- parseExpression
@@ -290,6 +297,8 @@ expressionSpan (Subscript annotation _ _)     = parsedNodeSpan annotation
 expressionSpan (StringLiteral annotation _)   = parsedNodeSpan annotation
 expressionSpan (SizeOf annotation _)          = parsedNodeSpan annotation
 expressionSpan (SizeOfType annotation _)      = parsedNodeSpan annotation
+expressionSpan (Dot annotation _ _)           = parsedNodeSpan annotation
+expressionSpan (Arrow annotation _ _)         = parsedNodeSpan annotation
 
 through :: SourceSpan -> SourceSpan -> SourceSpan
 through (SourceSpan start _) (SourceSpan _ end) = SourceSpan start end

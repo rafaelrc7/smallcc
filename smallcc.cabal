@@ -66,6 +66,7 @@ library
     Error
     Language.C.Annotation
     Language.C.Constant
+    Language.C.Layout
     Language.C.Name
     Language.C.Source
     Language.C.Syntax
@@ -78,6 +79,7 @@ library
 
   -- Modules included in this library but not exported.
   other-modules:
+    Assembly.ABI
     Assembly.Allocate
     Assembly.Emit
     Assembly.Error

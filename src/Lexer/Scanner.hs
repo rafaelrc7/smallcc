@@ -90,7 +90,11 @@ scanToken =
     Just '?' -> consumeSymbol >> ret QuestionMark
     Just ':' -> consumeSymbol >> ret Colon
     Just ',' -> consumeSymbol >> ret Comma
-    Just '.' -> scanConstant
+    Just '.' -> do
+      LexerState (RemainingBuffer remaining _) _ <- get
+      case L.uncons (L.drop 1 remaining) of
+        Just (digit, _) | isDigit digit -> scanConstant
+        _                               -> consumeSymbol >> ret Dot
     Just s
       | isSpace s -> consumeSymbol >> nextToken
       | isDigit s -> consumeSymbol >> scanConstant
@@ -107,6 +111,7 @@ scanToken =
               ("-", Minus),
               ("-=", DecAssign),
               ("--", Decrement),
+              ("->", Arrow),
               ("*", Asterisk),
               ("*=", MulAssign),
               ("/", ForwardSlash),

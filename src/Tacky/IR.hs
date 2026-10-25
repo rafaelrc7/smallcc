@@ -2,6 +2,7 @@ module Tacky.IR where
 
 import           Data.Text           (Text)
 import           Language.C.Constant (Constant)
+import           Language.C.Layout   (TypeTable)
 import           Language.C.Name     (Identifier, LabelName)
 import           Tacky.Symbol        (SymbolTable, ValueName)
 
@@ -27,6 +28,7 @@ data Initializer
   = ConstantInitializer Constant
   | PointerInitializer (Maybe Identifier)
   | ArrayInitializer [Initializer]
+  | ZeroInitializer Integer
   deriving (Show)
 
 data Instruction
@@ -45,6 +47,8 @@ data Instruction
   | GetAddress Value Value
   | Load Value Value
   | Store Value Value
+  | CopyFromOffset ValueName Integer Value
+  | CopyToOffset Value ValueName Integer
   | AddPtr Value Value Integer Value
   | SubPtr Value Value Integer Value
   | PtrDiff Value Value Integer Value
@@ -83,6 +87,7 @@ data Value
 
 data TackyResult = TackyResult
   { tackyProgram :: Program,
-    tackySymbols :: SymbolTable
+    tackySymbols :: SymbolTable,
+    tackyTypes   :: TypeTable
   }
   deriving (Show)

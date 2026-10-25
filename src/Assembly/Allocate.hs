@@ -6,7 +6,7 @@ import           Assembly.Generator         (AssemblyGenerator,
                                              getBackendSymbol)
 import           Assembly.IR                (Alignment (Alignment),
                                              Instruction (Binary, Cmp, Cvtsi2sd, Cvttsd2si, Div, FloatCmp, Idiv, Lea, Mov, MovZeroExtend, Movsx, Push, PushFloat, SetCC, Unary),
-                                             MemoryOperand (Data, Pseudo, Stack),
+                                             MemoryOperand (Data, Displaced, Pseudo, Stack),
                                              ObjectType, Operand (Memory),
                                              Program (..),
                                              StackOffset (StackOffset, getStackOffset),
@@ -66,9 +66,13 @@ allocate (Program topLevels) = mapM allocateTopLevel topLevels
     allocateOperand operand          = pure operand
 
     allocateMemoryOperand :: MemoryOperand -> Allocator MemoryOperand
+    allocateMemoryOperand (Displaced base offset) = (`Displaced` offset) <$> allocateMemoryOperand base
     allocateMemoryOperand (Pseudo name) = do
       symbol <- lift (getBackendSymbol name)
       case symbol of
+        SIncompleteObject _ -> case name of
+          NamedValue identifier -> pure (Data identifier)
+          TemporaryValue _ -> throwError (assemblyError (StaticTemporaryValue name))
         SFunEntry _ _ ->
           throwError (assemblyError (FunctionUsedAsObject name))
         SObjEntry AutomaticStorage (ObjEntry objectType) ->

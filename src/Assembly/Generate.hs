@@ -6,40 +6,51 @@
 
 module Assembly.Generate (generate) where
 
-import           Assembly.Error       (AssemblyErrorKind (..), assemblyError)
-import           Assembly.Generator   (AssemblyGenerator, getBackendSymbol,
-                                       getFloatingConstant,
-                                       getFloatingStaticConstants,
-                                       newAssemblyLabel)
-import           Assembly.IR          (BinaryOperator (..), Conditional (..),
-                                       FloatingFormat (DoubleFormat),
-                                       FloatingOperand, GPRegister (..),
-                                       Instruction (..), IntegerBinaryOperator,
-                                       IntegerOperand,
-                                       MemoryOperand (Indirect, LocalData, Pseudo, Stack),
-                                       ObjectType (..), Operand (..),
-                                       OperandClass (FloatingOperands),
-                                       OperandFormat (..), Program (..),
-                                       StackOffset (StackOffset),
-                                       StaticInitializer (..), TopLevel (..),
-                                       UnaryOperator (..), Width (..),
-                                       XMMRegister (..),
-                                       integerFormatSignedness,
-                                       integerFormatWidth, objectTypeAlignment)
-import           Assembly.Symbol      (ObjEntry (ObjEntry),
-                                       ObjectStorage (StaticStorage),
-                                       Symbol (SFunEntry, SObjEntry),
-                                       SymbolVisibility (ExternalSymbol),
-                                       objectTypeFromCType)
-import           Control.Monad        (foldM)
-import           Control.Monad.Except (throwError)
-import           Data.Text            (Text)
-import qualified Data.Text            as Text
-import qualified Language.C.Constant  as CC
-import           Language.C.Name      (Identifier, LabelName)
-import           Language.C.Type      (Signedness (Signed, Unsigned))
-import qualified Tacky.IR             as Tacky
-import qualified Tacky.Symbol         as Tacky
+import           Assembly.ABI
+import           Assembly.Error             (AssemblyErrorKind (..),
+                                             assemblyError)
+import           Assembly.Generator         (AssemblyGenerator,
+                                             AssemblyGeneratorState (..),
+                                             getBackendSymbol,
+                                             getFloatingConstant,
+                                             getFloatingStaticConstants,
+                                             newAssemblyLabel)
+import           Assembly.IR                (AggregatePassing (..),
+                                             BinaryOperator (..),
+                                             Conditional (..),
+                                             FloatingFormat (DoubleFormat),
+                                             FloatingOperand, GPRegister (..),
+                                             Instruction (..),
+                                             IntegerBinaryOperator,
+                                             IntegerOperand,
+                                             MemoryOperand (Displaced, Indirect, LocalData, Pseudo, Stack),
+                                             ObjectType (..), Operand (..),
+                                             OperandClass (FloatingOperands),
+                                             OperandFormat (..), Program (..),
+                                             StackOffset (StackOffset),
+                                             StaticInitializer (..),
+                                             TopLevel (..), UnaryOperator (..),
+                                             Width (..), XMMRegister (..),
+                                             integerFormatSignedness,
+                                             integerFormatWidth,
+                                             objectTypeAlignment,
+                                             objectTypeSize)
+import           Assembly.Symbol            (FunEntry (..), ObjEntry (ObjEntry),
+                                             ObjectStorage (AutomaticStorage, StaticStorage),
+                                             Symbol (..),
+                                             SymbolVisibility (ExternalSymbol),
+                                             objectTypeFromCType)
+import           Control.Monad.Except       (throwError)
+import           Control.Monad.State.Strict (gets, modify')
+import qualified Data.Map                   as Map
+import           Data.Text                  (Text)
+import qualified Data.Text                  as Text
+import qualified Language.C.Constant        as CC
+import           Language.C.Name            (Identifier, LabelName,
+                                             TemporaryId (..), UniqueId (..))
+import           Language.C.Type            (Signedness (Signed, Unsigned))
+import qualified Tacky.IR                   as Tacky
+import qualified Tacky.Symbol               as Tacky
 
 generate :: Tacky.Program -> AssemblyGenerator Program
 generate (Tacky.Program topLevels) = do
@@ -50,9 +61,16 @@ generate (Tacky.Program topLevels) = do
 generateTopLevel :: Tacky.TopLevel -> AssemblyGenerator TopLevel
 generateTopLevel (Tacky.Function name _ parameters body) = do
   global <- isExternalSymbol (Tacky.NamedValue name)
+  symbol <- getBackendSymbol (Tacky.NamedValue name)
+  let memoryReturn = case symbol of
+        SFunEntry _ entry -> case funResultType entry of Just (AggregateObject _ _ InMemory) -> True; _ -> False
+        _ -> False
+      hidden = Tacky.TemporaryValue (TemporaryId name (UniqueId 0))
+  modify' (\state -> state {currentReturnPointer = if memoryReturn then Just hidden else Nothing,
+    backendSymbols = if memoryReturn then Map.insert hidden (SObjEntry AutomaticStorage (ObjEntry PointerObject)) (backendSymbols state) else backendSymbols state})
   parameterMoves <- generateParameterMoves parameters
   body' <- concat <$> mapM generateInstruction body
-  pure (Function name global (parameterMoves <> body'))
+  pure (Function name global ([Mov (IntegerFormat Quadword) (Reg DI) (Memory (Pseudo hidden)) | memoryReturn] <> parameterMoves <> body'))
 generateTopLevel (Tacky.StaticVariable name _ initial) = do
   global <- isExternalSymbol (Tacky.NamedValue name)
   alignment <- objectTypeAlignment <$> symbolObjectType (Tacky.NamedValue name)
@@ -60,12 +78,14 @@ generateTopLevel (Tacky.StaticVariable name _ initial) = do
         Tacky.ConstantInitializer value -> StaticValue value
         Tacky.PointerInitializer value  -> StaticAddress value
         Tacky.ArrayInitializer values   -> StaticArray (map staticInitializer values)
+        Tacky.ZeroInitializer bytes -> StaticZero bytes
   pure (StaticVariable name global alignment initial')
   where
     staticInitializer staticInitial = case staticInitial of
       Tacky.ConstantInitializer value -> StaticValue value
       Tacky.PointerInitializer value -> StaticAddress value
       Tacky.ArrayInitializer values -> StaticArray (map staticInitializer values)
+      Tacky.ZeroInitializer bytes -> StaticZero bytes
 
 generateTopLevel (Tacky.StaticString name value) = pure (StaticString name value)
 
@@ -80,24 +100,33 @@ generateStaticFloatingConstants = do
 
 generateParameterMoves :: [Identifier] -> AssemblyGenerator [Instruction]
 generateParameterMoves parameters = do
-  (_, _, _, instructions) <- foldM move (argumentRegisters, floatingArgumentRegisters, 0, []) parameters
-  pure instructions
+  types <- mapM (symbolObjectType . Tacky.NamedValue) parameters
+  hidden <- gets currentReturnPointer
+  let (locations, _) = planArguments (case hidden of Just _ -> True; Nothing -> False) types
+  pure (concat (zipWith3 receive parameters types locations))
   where
-    move (integerRegisters, floatingRegisters, stackIndex, instructions) parameter = do
-      objectType <- symbolObjectType (Tacky.NamedValue parameter)
-      case objectType of
-        IntegerObject format -> case integerRegisters of
-          register : remaining -> pure (remaining, floatingRegisters, stackIndex, instructions <> [Mov (IntegerFormat (integerFormatWidth format)) (Reg register) (Memory (Pseudo (Tacky.NamedValue parameter)))])
-          [] -> pure ([], floatingRegisters, stackIndex + 1, instructions <> [Mov (IntegerFormat (integerFormatWidth format)) (Memory (Stack (StackOffset (16 + 8 * stackIndex)))) (Memory (Pseudo (Tacky.NamedValue parameter)))])
-        FloatingObject DoubleFormat -> case floatingRegisters of
-          register : remaining -> pure (integerRegisters, remaining, stackIndex, instructions <> [Mov (FloatingFormat DoubleFormat) (XMM register) (Memory (Pseudo (Tacky.NamedValue parameter)))])
-          [] -> pure (integerRegisters, [], stackIndex + 1, instructions <> [Mov (FloatingFormat DoubleFormat) (Memory (Stack (StackOffset (16 + 8 * stackIndex)))) (Memory (Pseudo (Tacky.NamedValue parameter)))])
-        PointerObject -> case integerRegisters of
-          register : remaining -> pure (remaining, floatingRegisters, stackIndex, instructions <> [Mov (IntegerFormat Quadword) (Reg register) (Memory (Pseudo (Tacky.NamedValue parameter)))])
-          [] -> pure ([], floatingRegisters, stackIndex + 1, instructions <> [Mov (IntegerFormat Quadword) (Memory (Stack (StackOffset (16 + 8 * stackIndex)))) (Memory (Pseudo (Tacky.NamedValue parameter)))])
+    receive parameter typ location =
+      let destination = Pseudo (Tacky.NamedValue parameter)
+      in case location of
+        StackArgument offset -> copyObject typ (Stack (StackOffset (16 + offset))) destination
+        RegisterArgument parts -> case typ of
+          AggregateObject bytes _ _ -> concatMap (receivePart bytes destination) parts
+          FloatingObject format -> [Mov (FloatingFormat format) (XMM (floatingRegister parts)) (Memory destination)]
+          _ -> [Mov (IntegerFormat (scalarWidth typ)) (Reg (integerRegister parts)) (Memory destination)]
 
 generateInstruction :: Tacky.Instruction -> AssemblyGenerator [Instruction]
 generateInstruction instruction = case instruction of
+  Tacky.CopyFromOffset name offset destination -> do
+    typ <- valueObjectType destination
+    target <- valueMemory destination
+    pure (copyObject typ (Displaced (Pseudo name) (fromInteger offset)) target)
+  Tacky.CopyToOffset source name offset -> do
+    typ <- valueObjectType source
+    case typ of
+      AggregateObject {} -> do
+        sourceMemory <- valueMemory source
+        pure (copyObject typ sourceMemory (Displaced (Pseudo name) (fromInteger offset)))
+      _ -> generateStoreToMemory typ source (Displaced (Pseudo name) (fromInteger offset))
   Tacky.Return Nothing -> pure [Ret]
   Tacky.Return (Just value) -> generateReturn value
   Tacky.Unary Tacky.Not source destination -> generateNot source destination
@@ -136,6 +165,15 @@ generateReturn :: Tacky.Value -> AssemblyGenerator [Instruction]
 generateReturn value = do
   objectType <- valueObjectType value
   case objectType of
+    AggregateObject bytes _ convention -> do
+      source <- valueMemory value
+      case convention of
+        InRegisters classes -> pure (concatMap (sendPart bytes source) (returnRegisters classes) <> [Ret])
+        InMemory -> do
+          hidden <- gets currentReturnPointer
+          case hidden of
+            Just name -> pure ([Mov (IntegerFormat Quadword) (Memory (Pseudo name)) (Reg AX)] <> copyBytes bytes source (Indirect AX) <> [Ret])
+            Nothing -> unsupported "missing aggregate return pointer"
     IntegerObject format -> do
       operand <- integerValueOperand value
       pure [Mov (IntegerFormat (integerFormatWidth format)) operand (Reg AX), Ret]
@@ -150,6 +188,10 @@ generateCopy :: Tacky.Value -> Tacky.Value -> AssemblyGenerator [Instruction]
 generateCopy source destination = do
   objectType <- valueObjectType destination
   case objectType of
+    AggregateObject {} -> do
+      sourceMemory <- valueMemory source
+      destinationMemory <- valueMemory destination
+      pure (copyObject objectType sourceMemory destinationMemory)
     IntegerObject format -> do
       sourceOperand <- integerValueOperand source
       destinationOperand <- integerValueOperand destination
@@ -176,6 +218,9 @@ generateLoad pointer destination = do
   let address = Memory (Indirect R11)
       loadAddress = Mov (IntegerFormat Quadword) pointerOperand (Reg R11)
   case objectType of
+    AggregateObject {} -> do
+      destinationMemory <- valueMemory destination
+      pure ([loadAddress] <> copyObject objectType (Indirect R11) destinationMemory)
     IntegerObject format -> do
       destinationOperand <- integerValueOperand destination
       pure [loadAddress, Mov (IntegerFormat (integerFormatWidth format)) address destinationOperand]
@@ -193,6 +238,9 @@ generateStore source pointer = do
   let address = Memory (Indirect R11)
       loadAddress = Mov (IntegerFormat Quadword) pointerOperand (Reg R11)
   case objectType of
+    AggregateObject {} -> do
+      sourceMemory <- valueMemory source
+      pure ([loadAddress] <> copyObject objectType sourceMemory (Indirect R11))
     IntegerObject format -> do
       sourceOperand <- integerValueOperand source
       pure [loadAddress, Mov (IntegerFormat (integerFormatWidth format)) sourceOperand address]
@@ -439,55 +487,49 @@ generateUnsignedToDouble source destination = do
 
 generateCall :: Identifier -> [Tacky.Value] -> Maybe Tacky.Value -> AssemblyGenerator [Instruction]
 generateCall name arguments destination = do
-  (registerMoves, stackArguments) <- assignCallArguments arguments
-  stackPushes <- concat <$> mapM pushArgument (reverse stackArguments)
+  resultType <- traverse valueObjectType destination
+  let hidden = case resultType of Just (AggregateObject _ _ InMemory) -> True; _ -> False
+  types <- mapM valueObjectType arguments
+  let (locations, bytes) = planArguments hidden types
+      allocated = ((bytes + 15) `div` 16) * 16
+  moves <- concat <$> sequence (zipWith3 pass arguments types locations)
+  address <- case (hidden, destination) of
+    (True, Just value) -> do
+      memory <- valueMemory value
+      pure [Lea memory (Reg DI)]
+    _ -> pure []
   result <- maybe (pure []) generateCallResult destination
-  let padding = if odd (length stackArguments) then 8 else 0
-      stackBytes = toInteger (8 * length stackArguments + padding)
-      pad = [Binary (IntegerFormat Quadword) Sub (Imm (toInteger padding)) (Reg SP) | padding > 0]
-      cleanup = [Binary (IntegerFormat Quadword) Add (Imm stackBytes) (Reg SP) | stackBytes > 0]
-  pure (pad <> registerMoves <> stackPushes <> [Call name] <> cleanup <> result)
-
-assignCallArguments :: [Tacky.Value] -> AssemblyGenerator ([Instruction], [Tacky.Value])
-assignCallArguments values = do
-  (_, _, moves, stackValues) <- foldM assign (argumentRegisters, floatingArgumentRegisters, [], []) values
-  pure (moves, stackValues)
+  let reserve = [Binary (IntegerFormat Quadword) Sub (Imm (toInteger allocated)) (Reg SP) | allocated > 0]
+      cleanup = [Binary (IntegerFormat Quadword) Add (Imm (toInteger allocated)) (Reg SP) | allocated > 0]
+  pure (reserve <> moves <> address <> [Call name] <> cleanup <> result)
   where
-    assign (integerRegisters, floatingRegisters, moves, stackValues) value = do
-      objectType <- valueObjectType value
-      case objectType of
-        IntegerObject format -> case integerRegisters of
-          register : remaining -> do
-            operand <- integerValueOperand value
-            pure (remaining, floatingRegisters, moves <> [Mov (IntegerFormat (integerFormatWidth format)) operand (Reg register)], stackValues)
-          [] -> pure ([], floatingRegisters, moves, stackValues <> [value])
-        FloatingObject DoubleFormat -> case floatingRegisters of
-          register : remaining -> do
-            operand <- floatingValueOperand value
-            pure (integerRegisters, remaining, moves <> [Mov (FloatingFormat DoubleFormat) operand (XMM register)], stackValues)
-          [] -> pure (integerRegisters, [], moves, stackValues <> [value])
-        PointerObject -> case integerRegisters of
-          register : remaining -> do
-            operand <- integerValueOperand value
-            pure (remaining, floatingRegisters, moves <> [Mov (IntegerFormat Quadword) operand (Reg register)], stackValues)
-          [] -> pure ([], floatingRegisters, moves, stackValues <> [value])
-
-pushArgument :: Tacky.Value -> AssemblyGenerator [Instruction]
-pushArgument value = do
-  objectType <- valueObjectType value
-  case objectType of
-    IntegerObject format -> do
-      operand <- integerValueOperand value
-      pure [Mov (IntegerFormat (integerFormatWidth format)) operand (Reg AX), Push (Reg AX)]
-    FloatingObject DoubleFormat -> pure . pure =<< (PushFloat <$> floatingValueOperand value)
-    PointerObject -> do
-      operand <- integerValueOperand value
-      pure [Mov (IntegerFormat Quadword) operand (Reg AX), Push (Reg AX)]
+    pass value typ location = case location of
+      StackArgument offset -> do
+        case typ of
+          AggregateObject bytes _ _ -> do
+            source <- valueMemory value
+            pure (copyBytes bytes source (Displaced (Indirect SP) offset))
+          _ -> generateStoreToMemory typ value (Displaced (Indirect SP) offset)
+      RegisterArgument parts -> case typ of
+        AggregateObject bytes _ _ -> do
+          source <- valueMemory value
+          pure (concatMap (sendPart bytes source) parts)
+        FloatingObject format -> do
+          source <- floatingValueOperand value
+          pure [Mov (FloatingFormat format) source (XMM (floatingRegister parts))]
+        _ -> do
+          source <- integerValueOperand value
+          pure [Mov (IntegerFormat (scalarWidth typ)) source (Reg (integerRegister parts))]
 
 generateCallResult :: Tacky.Value -> AssemblyGenerator [Instruction]
 generateCallResult destination = do
   objectType <- valueObjectType destination
   case objectType of
+    AggregateObject bytes _ convention -> case convention of
+      InMemory -> pure []
+      InRegisters classes -> do
+        target <- valueMemory destination
+        pure (concatMap (receivePart bytes target) (returnRegisters classes))
     IntegerObject format -> do
       destinationOperand <- integerValueOperand destination
       pure [Mov (IntegerFormat (integerFormatWidth format)) (Reg AX) destinationOperand]
@@ -519,7 +561,7 @@ floatingValueOperand (Tacky.Variable name) = do
     PointerObject     -> unsupported "pointer object used as a floating operand"
 
 valueObjectType :: Tacky.Value -> AssemblyGenerator ObjectType
-valueObjectType (Tacky.Constant constant) = maybe (unsupported "constant without an assembly object type") pure (objectTypeFromCType (CC.constantType constant))
+valueObjectType (Tacky.Constant constant) = maybe (unsupported "constant without an assembly object type") pure (objectTypeFromCType Map.empty (CC.constantType constant))
 valueObjectType (Tacky.Variable name) = symbolObjectType name
 
 valueWidth :: Tacky.Value -> AssemblyGenerator Width
@@ -544,6 +586,7 @@ symbolObjectType name = do
   case symbol of
     SObjEntry _ (ObjEntry objectType) -> pure objectType
     SFunEntry _ _ -> throwError (assemblyError (FunctionUsedAsObject name))
+    SIncompleteObject _ -> unsupported "incomplete object has no value"
 
 isExternalSymbol :: Tacky.ValueName -> AssemblyGenerator Bool
 isExternalSymbol name = do
@@ -552,6 +595,7 @@ isExternalSymbol name = do
     SObjEntry (StaticStorage ExternalSymbol) _ -> True
     SObjEntry _ _                              -> False
     SFunEntry visibility _                     -> visibility == ExternalSymbol
+    SIncompleteObject visibility               -> visibility == ExternalSymbol
 
 integerBinaryOperator :: Tacky.BinaryOperator -> AssemblyGenerator IntegerBinaryOperator
 integerBinaryOperator Tacky.BitOr = pure Or
@@ -575,8 +619,59 @@ unsupported = throwError . assemblyError . UnsupportedAssemblyOperation
 showText :: Show a => a -> Text
 showText = Text.pack . show
 
-argumentRegisters :: [GPRegister]
-argumentRegisters = [DI, SI, DX, CX, R8, R9]
+valueMemory :: Tacky.Value -> AssemblyGenerator MemoryOperand
+valueMemory (Tacky.Variable name) = pure (Pseudo name)
+valueMemory _                     = unsupported "aggregate value has no storage"
 
-floatingArgumentRegisters :: [XMMRegister]
-floatingArgumentRegisters = [XMM0, XMM1, XMM2, XMM3, XMM4, XMM5, XMM6, XMM7]
+copyObject :: ObjectType -> MemoryOperand -> MemoryOperand -> [Instruction]
+copyObject typ source destination = case typ of
+  FloatingObject format -> [Mov (FloatingFormat format) (Memory source) (Memory destination)]
+  IntegerObject format -> [Mov (IntegerFormat (integerFormatWidth format)) (Memory source) (Memory destination)]
+  PointerObject -> [Mov (IntegerFormat Quadword) (Memory source) (Memory destination)]
+  _ -> copyBytes (objectTypeSize typ) source destination
+
+generateStoreToMemory :: ObjectType -> Tacky.Value -> MemoryOperand -> AssemblyGenerator [Instruction]
+generateStoreToMemory typ value destination = case typ of
+  FloatingObject format -> do
+    source <- floatingValueOperand value
+    pure [Mov (FloatingFormat format) source (Memory destination)]
+  _ -> do
+    source <- integerValueOperand value
+    pure [Mov (IntegerFormat (scalarWidth typ)) source (Memory destination)]
+
+scalarWidth :: ObjectType -> Width
+scalarWidth (IntegerObject format) = integerFormatWidth format
+scalarWidth PointerObject = Quadword
+scalarWidth _ = error "non-integer type in integer ABI operand"
+
+integerRegister :: [(Int, Either GPRegister XMMRegister)] -> GPRegister
+integerRegister [(_, Left register)] = register
+integerRegister _ = error "integer argument has invalid ABI location"
+
+floatingRegister :: [(Int, Either GPRegister XMMRegister)] -> XMMRegister
+floatingRegister [(_, Right register)] = register
+floatingRegister _ = error "floating argument has invalid ABI location"
+
+sendPart :: Int -> MemoryOperand -> (Int, Either GPRegister XMMRegister) -> [Instruction]
+sendPart size source (offset, register) = case register of
+  Right xmm -> [Mov (FloatingFormat DoubleFormat) (Memory memory) (XMM xmm)]
+  Left integer -> case bytes of
+    8 -> [Mov (IntegerFormat Quadword) (Memory memory) (Reg integer)]
+    4 -> [Mov (IntegerFormat Longword) (Memory memory) (Reg integer)]
+    1 -> [Mov (IntegerFormat Byte) (Memory memory) (Reg integer)]
+    _ -> packBytes bytes memory integer
+  where
+    bytes = min 8 (size - offset)
+    memory = Displaced source offset
+
+receivePart :: Int -> MemoryOperand -> (Int, Either GPRegister XMMRegister) -> [Instruction]
+receivePart size destination (offset, register) = case register of
+  Right xmm -> [Mov (FloatingFormat DoubleFormat) (XMM xmm) (Memory memory)]
+  Left integer -> case bytes of
+    8 -> [Mov (IntegerFormat Quadword) (Reg integer) (Memory memory)]
+    4 -> [Mov (IntegerFormat Longword) (Reg integer) (Memory memory)]
+    1 -> [Mov (IntegerFormat Byte) (Reg integer) (Memory memory)]
+    _ -> unpackBytes bytes integer memory
+  where
+    bytes = min 8 (size - offset)
+    memory = Displaced destination offset

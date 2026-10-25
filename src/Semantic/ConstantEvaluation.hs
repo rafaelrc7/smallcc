@@ -13,13 +13,14 @@ import           Language.C.Constant    (CFloatingConstant (..),
                                          constantInteger, floatingConstantVal,
                                          integerConstantMap, integerConstantVal,
                                          integerConstantZip)
+import           Language.C.Layout      (TypeTable, typeSize)
 import           Language.C.Source      (HasSourceSpan)
 import           Language.C.Syntax
 import           Language.C.Type        (CType (..), CharacterKind (..),
                                          FloatingRank (DoubleRank),
                                          IntegerRank (IntRank, LongRank),
                                          Signedness (Signed, Unsigned),
-                                         TypeSize (..), typeSize)
+                                         TypeSize (..))
 import           SemanticAnalyzer.Error (SemanticError, SemanticErrorKind (..),
                                          semanticError)
 import           SemanticAnalyzer.Phase (TypedExpressions, expressionType)
@@ -29,54 +30,56 @@ type SpannedExpressions p =
     HasSourceSpan (XBinary p), HasSourceSpan (XAssignment p),
     HasSourceSpan (XConditional p), HasSourceSpan (XFunctionCall p), HasSourceSpan (XCast p),
     HasSourceSpan (XSubscript p), HasSourceSpan (XStringLiteral p),
-    HasSourceSpan (XSizeOf p), HasSourceSpan (XSizeOfType p)
+    HasSourceSpan (XSizeOf p), HasSourceSpan (XSizeOfType p),
+    HasSourceSpan (XDot p), HasSourceSpan (XArrow p)
   )
 
-evaluateConstant :: (SpannedExpressions p, TypedExpressions p) => Exp p -> Either SemanticError Constant
-evaluateConstant expression = case expression of
-  Cast _ (IntegerType IntRank  Signed)   expr -> castInteger CInt <$> evaluateConstant expr
-  Cast _ (IntegerType IntRank  Unsigned) expr -> castInteger CUInt <$> evaluateConstant expr
-  Cast _ (IntegerType LongRank Signed)   expr -> castInteger CLong <$> evaluateConstant expr
-  Cast _ (IntegerType LongRank Unsigned) expr -> castInteger CULong <$> evaluateConstant expr
-  Cast _ (CharacterType UnsignedCharacter) expr -> castInteger CUChar <$> evaluateConstant expr
-  Cast _ (CharacterType _) expr -> castInteger CChar <$> evaluateConstant expr
-  Cast _ (FloatingType DoubleRank)       expr -> castDouble <$> evaluateConstant expr
+evaluateConstant :: (SpannedExpressions p, TypedExpressions p) => TypeTable -> Exp p -> Either SemanticError Constant
+evaluateConstant table expression = case expression of
+  Cast _ (IntegerType IntRank  Signed)   expr -> castInteger CInt <$> evaluateConstant table expr
+  Cast _ (IntegerType IntRank  Unsigned) expr -> castInteger CUInt <$> evaluateConstant table expr
+  Cast _ (IntegerType LongRank Signed)   expr -> castInteger CLong <$> evaluateConstant table expr
+  Cast _ (IntegerType LongRank Unsigned) expr -> castInteger CULong <$> evaluateConstant table expr
+  Cast _ (CharacterType UnsignedCharacter) expr -> castInteger CUChar <$> evaluateConstant table expr
+  Cast _ (CharacterType _) expr -> castInteger CChar <$> evaluateConstant table expr
+  Cast _ (FloatingType DoubleRank)       expr -> castDouble <$> evaluateConstant table expr
   Cast annotation PointerType {} _       -> Left (semanticError annotation NotConstantExpression)
   Cast annotation (FunctionType _ _) _   -> Left (semanticError annotation NotConstantExpression)
   Cast annotation VoidType _            -> Left (semanticError annotation NotConstantExpression)
   Cast annotation ArrayType {} _        -> Left (semanticError annotation NotConstantExpression)
+  Cast annotation AggregateType {} _    -> Left (semanticError annotation NotConstantExpression)
 
-  SizeOf annotation operand -> evaluateSize annotation (expressionType operand)
-  SizeOfType annotation typ -> evaluateSize annotation typ
+  SizeOf annotation operand -> evaluateSize table annotation (expressionType operand)
+  SizeOfType annotation typ -> evaluateSize table annotation typ
 
   Constant _ value -> Right value
 
   Unary annotation Complement operand -> do
-    value <- evaluateConstant operand
+    value <- evaluateConstant table operand
     integerConstant <- integerOrError annotation value
     pure $ IntegerConstant (integerConstantMap complement integerConstant)
-  Unary _ Negate operand -> negateConstant <$> evaluateConstant operand
-  Unary _ Not        operand -> boolToConstant . not . constantToBool <$> evaluateConstant operand
+  Unary _ Negate operand -> negateConstant <$> evaluateConstant table operand
+  Unary _ Not        operand -> boolToConstant . not . constantToBool <$> evaluateConstant table operand
   Unary annotation AddressOf _ -> Left (semanticError annotation NotConstantExpression)
   Unary annotation Dereference _ -> Left (semanticError annotation NotConstantExpression)
   Unary annotation (UnaryAssignmentOperator _) _ -> Left (semanticError annotation NotConstantExpression)
 
   Binary _ And left right ->
-    evaluateConstant left >>= (\case
-      True -> boolToConstant . constantToBool <$> evaluateConstant right
+    evaluateConstant table left >>= (\case
+      True -> boolToConstant . constantToBool <$> evaluateConstant table right
       False -> pure (boolToConstant False)) . constantToBool
   Binary _ Or left right ->
-    evaluateConstant left >>= (constantToBool >>> \case
+    evaluateConstant table left >>= (constantToBool >>> \case
       True -> pure (boolToConstant True)
-      False -> boolToConstant . constantToBool <$> evaluateConstant right)
+      False -> boolToConstant . constantToBool <$> evaluateConstant table right)
   Binary annotation operator left right -> do
-    leftValue <- evaluateConstant left
-    rightValue <- evaluateConstant right
+    leftValue <- evaluateConstant table left
+    rightValue <- evaluateConstant table right
     evaluateBinary annotation operator leftValue rightValue
 
   Conditional _ condition consequent alternative -> do
-    condition' <- constantToBool <$> evaluateConstant condition
-    evaluateConstant $
+    condition' <- constantToBool <$> evaluateConstant table condition
+    evaluateConstant table $
       if condition'
         then consequent
         else alternative
@@ -86,9 +89,11 @@ evaluateConstant expression = case expression of
   FunctionCall annotation _ _   -> Left (semanticError annotation NotConstantExpression)
   Subscript    annotation _ _   -> Left (semanticError annotation NotConstantExpression)
   StringLiteral annotation _    -> Left (semanticError annotation NotConstantExpression)
+  Dot annotation _ _            -> Left (semanticError annotation NotConstantExpression)
+  Arrow annotation _ _          -> Left (semanticError annotation NotConstantExpression)
 
-evaluateSize :: HasSourceSpan annotation => annotation -> CType -> Either SemanticError Constant
-evaluateSize annotation typ = case typeSize typ of
+evaluateSize :: HasSourceSpan annotation => TypeTable -> annotation -> CType -> Either SemanticError Constant
+evaluateSize table annotation typ = case typeSize table typ of
   Just (TypeSize bytes) -> Right (IntegerConstant (CULong (fromInteger bytes)))
   Nothing               -> Left (semanticError annotation IncompatibleTypes)
 

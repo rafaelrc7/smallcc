@@ -4,14 +4,16 @@ module Parser.Grammar (parseProgram) where
 
 import           Control.Applicative (Alternative (..))
 import           Data.Functor        (($>))
-import           Language.C.Syntax   (Block (..), BlockItem (..),
-                                      Declaration (..), ForInit (..),
+import           Language.C.Name     (TagName (..), identifierText)
+import           Language.C.Syntax   (AggregateDeclaration (..), Block (..),
+                                      BlockItem (..), Declaration (..),
+                                      ForInit (..),
                                       FunctionDeclaration (FunctionDeclaration),
                                       Initializer (..), Label (..),
-                                      Program (..), Statement (..),
-                                      UnlabeledStatement (..),
+                                      MemberDeclaration (..), Program (..),
+                                      Statement (..), UnlabeledStatement (..),
                                       VarDeclaration (VarDeclaration))
-import           Language.C.Type     (CType (..))
+import           Language.C.Type     (AggregateKind (..), CType (..))
 import           Lexer.Token         (Token (..), TokenType, tokenType)
 import qualified Lexer.Token         as Token
 import           Parser.Core         (Parser, consumeToken, expect, expectEOF,
@@ -21,7 +23,8 @@ import           Parser.Declarator   (ParsedDeclarator (..), parseDeclarator)
 import           Parser.Expression   (parseExpression)
 import           Parser.Phase        (ParsedDeclaration (..), ParsedNode (..),
                                       ParserPhase)
-import           Parser.Specifier    (parseDeclarationSpecifiers)
+import           Parser.Specifier    (parseDeclarationSpecifiers,
+                                      parseTypeSpecifiers)
 
 parseProgram :: Parser (Program ParserPhase)
 parseProgram = Program <$> parseDeclarations <* expectEOF
@@ -31,7 +34,47 @@ parseProgram = Program <$> parseDeclarations <* expectEOF
       Just _ -> (:) <$> parseDeclaration <*> parseDeclarations
 
 parseDeclaration :: Parser (Declaration ParserPhase)
-parseDeclaration = do
+parseDeclaration = peekTokens >>= \case
+  Token (Token.Keyword keyword) _ _ : Token (Token.Identifier _) _ _ : next : _
+    | keyword `elem` [Token.Struct, Token.Union]
+    , tokenType next `elem` [Token.OpenBrace, Token.Semicolon] -> AggregateDecl <$> parseAggregateDeclaration
+  _ -> parseObjectDeclaration
+
+parseAggregateDeclaration :: Parser (AggregateDeclaration ParserPhase)
+parseAggregateDeclaration = do
+  ((kind, tag, members), span') <- withSpan $ do
+    keyword <- consumeToken
+    let kind = if tokenType keyword == Token.Keyword Token.Struct then StructureKind else UnionKind
+    tag <- TagName . identifierText <$> parseIdentifier
+    members <- peekToken >>= \case
+      Just token | tokenType token == Token.OpenBrace -> do
+        _ <- consumeToken
+        first <- parseMember
+        rest <- moreMembers
+        _ <- expect Token.CloseBrace
+        pure (first : rest)
+      _ -> pure []
+    _ <- expect Token.Semicolon
+    pure (kind, tag, members)
+  pure (AggregateDeclaration (ParsedNode span') kind tag members)
+  where
+    parseMember = do
+      ((name, typ), span') <- withSpan $ do
+        (base, _) <- parseTypeSpecifiers
+        parsed <- parseDeclarator base
+        case declaratorType parsed of
+          FunctionType {} -> empty
+          typ | invalidDeclaratorType typ -> empty
+          typ -> do
+            _ <- expect Token.Semicolon
+            pure (declaratorName parsed, typ)
+      pure (MemberDeclaration (ParsedNode span') name typ)
+    moreMembers = peekToken >>= \case
+      Just token | tokenType token == Token.CloseBrace -> pure []
+      _ -> (:) <$> parseMember <*> moreMembers
+
+parseObjectDeclaration :: Parser (Declaration ParserPhase)
+parseObjectDeclaration = do
   ((storageClass, declarator), span') <- withSpan $ do
     (baseType, storageClass, _) <- parseDeclarationSpecifiers
     declarator <- parseDeclarator baseType
@@ -111,6 +154,8 @@ startsDeclaration = peekToken >>= \case
           , Token.Double
           , Token.Char
           , Token.Void
+          , Token.Struct
+          , Token.Union
           , Token.Static
           , Token.Extern
           ])
@@ -198,6 +243,7 @@ parseForInit = startsDeclaration >>= \case
   True -> parseDeclaration >>= \case
     VarDecl declaration -> pure (InitDecl declaration)
     FunDecl _ -> empty
+    AggregateDecl _ -> empty
   False -> InitExp <$> optionalBefore Token.Semicolon parseExpression <* expect Token.Semicolon
 
 parseLabel :: Parser (Label ParserPhase)

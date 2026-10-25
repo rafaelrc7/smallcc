@@ -8,13 +8,12 @@ import           Assembly.Generator (runAssemblyGenerator)
 import           Assembly.IR        (Program)
 import           Assembly.Symbol    (fromTackySymbolTable)
 import qualified Tacky.IR           as T
-import qualified Tacky.Symbol       as T
 
-translate :: T.SymbolTable -> T.Program -> Either AssemblyError Program
-translate frontendSymbols tackyProgram =
+translate :: T.TackyResult -> Either AssemblyError Program
+translate result =
   runAssemblyGenerator backendSymbols $ do
-    generated <- generate tackyProgram
+    generated <- generate (T.tackyProgram result)
     allocated <- allocate generated
     pure (fixup allocated)
   where
-    backendSymbols = fromTackySymbolTable frontendSymbols
+    backendSymbols = fromTackySymbolTable (T.tackyTypes result) (T.tackySymbols result)
