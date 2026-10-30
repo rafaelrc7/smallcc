@@ -26,6 +26,8 @@ data ParserErrorKind
   | MissingTypeSpecifier
   | InvalidTypeSpecifier
   | InvalidStorageClassSpecifier
+  | InvalidDeclarator
+  | InvalidAbstractDeclarator
   | IntegerConstantOutOfRange Integer
   deriving (Show, Eq)
 
@@ -54,6 +56,8 @@ prettyKind (UnexpectedToken expected Nothing) = "Expected " <> printExpectedSet 
 prettyKind MissingTypeSpecifier = "Missing type specifier"
 prettyKind InvalidTypeSpecifier = "Invalid type specifier"
 prettyKind InvalidStorageClassSpecifier = "Invalid storage class specifier"
+prettyKind InvalidDeclarator = "Invalid declarator: function pointers, function-typed parameters, and functions returning arrays or functions are unsupported"
+prettyKind InvalidAbstractDeclarator = "Expected a pointer or array declarator inside parentheses"
 prettyKind (IntegerConstantOutOfRange value) = "Integer constant is out of range: " <> Text.pack (show value)
 
 printExpectedSet :: Set Text -> Text
