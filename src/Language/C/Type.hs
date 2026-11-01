@@ -110,13 +110,10 @@ isScalarType :: CType -> Bool
 isScalarType typ = isNumberType typ || isPointerType typ
 
 getCommonType :: CType -> CType -> Maybe CType
+getCommonType CharacterType {} typ = getCommonType (IntegerType IntRank Signed) typ
+getCommonType typ CharacterType {} = getCommonType typ (IntegerType IntRank Signed)
 getCommonType typ1 typ2 | typ1 == typ2 =
   Just typ1
-getCommonType CharacterType {} CharacterType {} = Just (IntegerType IntRank Signed)
-getCommonType CharacterType {} integer@IntegerType {} = Just integer
-getCommonType integer@IntegerType {} CharacterType {} = Just integer
-getCommonType CharacterType {} floating@FloatingType {} = Just floating
-getCommonType floating@FloatingType {} CharacterType {} = Just floating
 getCommonType typ@(FloatingType _) (IntegerType _ _) =
   Just typ
 getCommonType (IntegerType _ _) typ@(FloatingType _) =
