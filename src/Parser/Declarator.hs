@@ -7,19 +7,19 @@ module Parser.Declarator
   )
 where
 
-import           Control.Applicative (Alternative (..), many)
-import           Control.Monad       (guard)
+import           Control.Applicative  (Alternative (..), many)
+import           Control.Monad        (guard)
 import           Control.Monad.Except (throwError)
-import           Data.Char           (ord)
-import           Data.Functor        (($>))
-import           Language.C.Name     (Identifier)
-import           Language.C.Type     (CType (..))
-import qualified Lexer.Token         as Token
-import           Parser.Core         (Parser, consumeToken, expect,
-                                      parseIdentifier, peekToken, peekTokens,
-                                      withSpan)
-import           Parser.Error        (ParserErrorKind (..), parserDiagnostic)
-import           Parser.Specifier    (parseTypeSpecifiers)
+import           Data.Char            (ord)
+import           Data.Functor         (($>))
+import           Language.C.Name      (Identifier)
+import           Language.C.Type      (CType (..))
+import qualified Lexer.Token          as Token
+import           Parser.Core          (Parser, consumeToken, expect,
+                                       parseIdentifier, peekToken, peekTokens,
+                                       withSpan)
+import           Parser.Error         (ParserErrorKind (..), parserDiagnostic)
+import           Parser.Specifier     (parseTypeSpecifiers)
 
 data Declarator
   = DeclaratorName Identifier
@@ -145,10 +145,10 @@ applyDeclarator typ declarator = case declarator of
     applyDeclarator (ArrayType typ arrayLength) inner
   where
     validReturnType ArrayType {} = False
-    validReturnType result = not (isFunctionType result)
+    validReturnType result       = not (isFunctionType result)
 
     isFunctionType FunctionType {} = True
-    isFunctionType _ = False
+    isFunctionType _               = False
 
 functionParameters :: Declarator -> Maybe [Identifier]
 functionParameters declarator = case declarator of
