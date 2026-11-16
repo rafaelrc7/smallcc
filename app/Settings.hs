@@ -6,11 +6,11 @@ module Settings
   )
 where
 
-import           Options.Applicative (Alternative (many, (<|>)), Parser,
+import           Options.Applicative (Alternative (many, some, (<|>)), Parser,
                                       ParserInfo, argument, execParser, flag',
                                       fullDesc, header, help, helper, info,
                                       long, metavar, optional, progDesc, short,
-                                      str, strOption, switch, (<**>))
+                                      str, strOption, switch, value, (<**>))
 
 data CompilerMode
   = LexerMode
@@ -30,10 +30,11 @@ data Mode
 
 data Settings = Settings
   { mode                  :: Mode,
+    outputFileName        :: String,
     keepIntermediateFiles :: Bool,
     ccPath                :: Maybe FilePath,
     libs                  :: [String],
-    inputFile             :: FilePath
+    inputFiles            :: [FilePath]
   }
   deriving (Show, Eq)
 
@@ -53,10 +54,11 @@ settingsParser :: Parser Settings
 settingsParser =
   Settings
     <$> modeParser
+    <*> outputFileNameParser
     <*> keepIntermediateFilesParser
     <*> ccPathParser
     <*> libParser
-    <*> inputFileParser
+    <*> inputFilesParser
 
 modeParser :: Parser Mode
 modeParser =
@@ -70,6 +72,16 @@ modeParser =
     <|> assemblerMode
     <|> linkerMode
     <|> pure LinkerMode
+
+outputFileNameParser :: Parser String
+outputFileNameParser =
+  strOption
+    ( long "output"
+        <> short 'o'
+        <> metavar "FILE"
+        <> value "a.out"
+        <> help "Name of final linked executable"
+    )
 
 keepIntermediateFilesParser :: Parser Bool
 keepIntermediateFilesParser = switch (long "keep" <> short 'K' <> help "Keep intermediate files")
@@ -90,8 +102,8 @@ libParser =
         <> help "Link with library")
 
 
-inputFileParser :: Parser FilePath
-inputFileParser = argument str (metavar "FILE")
+inputFilesParser :: Parser [FilePath]
+inputFilesParser = some $ argument str (metavar "FILE")
 
 preProcessorMode :: Parser Mode
 preProcessorMode =

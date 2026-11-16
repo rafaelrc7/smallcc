@@ -1,136 +1,74 @@
 module Main where
 
-import           AssemblyEmitter
-import           AssemblyGenerator
-import           Control.Monad       (unless, when)
-import           Data.Functor        ((<&>))
-import qualified Data.Text           as T
-import qualified Data.Text.IO        as TIO
-import           Error
-import           Lexer
-import           Options.Applicative ((<|>))
-import           Parser
-import           Pretty
-import           SemanticAnalyzer
-import qualified Settings            as S
-import           Settings            (Settings)
-import           System.Directory    (doesFileExist, findExecutable, removeFile)
-import           System.Environment  (lookupEnv)
-import           System.Exit         (ExitCode (..), die, exitFailure,
-                                      exitSuccess)
-import           System.FilePath     (dropExtension, replaceExtension,
-                                      takeExtension)
-import           System.Process      (proc, readCreateProcessWithExitCode)
-import           Tacky
+import           Control.Monad        (unless, when)
+import           Control.Monad.Except (runExceptT)
+import           Control.Monad.Reader (ReaderT (runReaderT))
+import           Driver               (DriverSettings (..), InputFile (..),
+                                       InputFileKind (..), compile)
+import           Driver.Error         (DriverError (UnknownInputFileExtension))
+import           Error                (Error (putError))
+import           Options.Applicative  ((<|>))
+import qualified Settings             as S
+import           Settings             (Settings)
+import           System.Directory     (findExecutable)
+import           System.Environment   (lookupEnv)
+import           System.Exit          (ExitCode (..), die, exitFailure)
+import           System.FilePath      (takeExtension)
+import           System.Process       (proc, readCreateProcessWithExitCode)
+
+classifyInputFiles :: [FilePath] -> ([InputFile], [FilePath])
+classifyInputFiles = foldr addFile ([], [])
+  where
+    addFile f (fs, ufs) =
+      case takeExtension f of
+        ".c" -> (InputFile CSource f : fs, ufs)
+        ".i" -> (InputFile PreprocessedCSource f : fs, ufs)
+        ".s" -> (InputFile AssemblySource f : fs, ufs)
+        ".o" -> (InputFile ObjectFile f : fs, ufs)
+        _    -> (fs, f : ufs)
 
 main :: IO ()
 main = do
   settings <- S.parseCLIArgs
 
-  let sourceFile = S.inputFile settings
-  let targetStage = S.mode settings
-  let keepIntermediateFiles = S.keepIntermediateFiles settings
+  let inputFiles = S.inputFiles settings
 
-  let cleanup file = unless keepIntermediateFiles $ removeFile file
+  let (classifiedInputFiles, unknownFiles) = classifyInputFiles inputFiles
+  mapM_ (putError . UnknownInputFileExtension) unknownFiles
 
-  doesFileExist sourceFile >>= flip unless (die ("Input file '" ++ sourceFile ++ "' does not exist"))
-  unless (takeExtension sourceFile == ".c") $ die ("Input file '" ++ sourceFile ++ "' is not a C source file")
+  when (null classifiedInputFiles) $ die "No recognized input files"
 
-  gccPath <- findCompiler settings
-  let runGCC = run gccPath
+  externalSuitePath <- findExternalSuite settings
 
-  -- Preprocessor
-  let preProcessedFile = replaceExtension sourceFile ".i"
-  runGCC ["-E", sourceFile, "-o", preProcessedFile]
-  when (targetStage == S.PreProcessorMode) exitSuccess
+  let driverSettings = DriverSettings
+        { driverExternalCompilerSuitePath = externalSuitePath
+        , driverTargetStage = S.mode settings
+        , driverKeepIntermediateFiles = S.keepIntermediateFiles settings
+        , driverOutputFile = S.outputFileName settings
+        , driverLibs = S.libs settings
+        }
 
-  -- C Compiler
-  -- Lexer
-  lexerResult <- fromFile preProcessedFile <&> scanUntilEOF (T.pack preProcessedFile)
-  cleanup preProcessedFile
-  tokens <- case lexerResult of
+  result <- runReaderT
+    (runExceptT (compile classifiedInputFiles))
+    driverSettings
+
+  case result of
     Left err -> do
       putError err
       exitFailure
-    Right tokens -> do
-      when (targetStage == S.CompilerMode S.LexerMode) $
-        do
-          print tokens
-          exitSuccess
-      return tokens
 
-  -- Parser
-  ast <- case parseProgram tokens of
-    Left err -> do
-      putError err
-      exitFailure
-    Right ast -> do
-      when (targetStage == S.CompilerMode S.ParserMode) $
-        do
-          TIO.putStrLn $ pretty ast
-          exitSuccess
-      return ast
+    Right () ->
+      pure ()
 
-  -- Semantic Analyzer
-  semanticAnalyserResult <- case semanticAnalyze ast of
-    Left err -> do
-      putError err
-      exitFailure
-    Right semanticAnalyserResult -> do
-      when (targetStage == S.CompilerMode S.SemanticAnalyzerMode) $
-        do
-          TIO.putStrLn . pretty $ semanticProgram semanticAnalyserResult
-          exitSuccess
-      return semanticAnalyserResult
-
-  let symbols = semanticSymbols semanticAnalyserResult
-  let ast' = semanticProgram semanticAnalyserResult
-
-  -- Tacky generator
-  let tackyResult = translateTacky (semanticTypes semanticAnalyserResult) symbols ast'
-  let tackyAst = tackyProgram tackyResult
-  when (targetStage == S.CompilerMode S.TackyMode) $
-    do
-      print tackyAst
-      exitSuccess
-
-  -- Code Generator
-  assemblyAst <- case translate tackyResult of
-    Left err -> do
-      putError err
-      exitFailure
-    Right assemblyAst -> pure assemblyAst
-  when (targetStage == S.CompilerMode S.CodeGeneratorMode) $
-    do
-      print assemblyAst
-      exitSuccess
-
-  -- Code Emitter
-  let assemblyFile = replaceExtension sourceFile ".s"
-  TIO.writeFile assemblyFile $ emitAssembly assemblyAst
-  when (targetStage == S.CompilerMode S.CodeEmitterMode) exitSuccess
-
-  -- Assembler
-  let objectFile = replaceExtension sourceFile ".o"
-  runGCC ["-c", assemblyFile, "-o", objectFile]
-  cleanup assemblyFile
-  when (targetStage == S.AssemblerMode) exitSuccess
-
-  -- Linking
-  let libFlags = map ("-l" <>) $ S.libs settings
-  let executableFile = dropExtension sourceFile
-  runGCC $ [objectFile, "-o", executableFile] ++ libFlags
-  cleanup objectFile
-
-findCompiler :: Settings -> IO FilePath
-findCompiler (S.Settings {S.ccPath = Just path}) =
+findExternalSuite :: Settings -> IO FilePath
+findExternalSuite (S.Settings {S.ccPath = Just path}) =
   pure path
-findCompiler _ = do
+findExternalSuite _ = do
   envCompiler <- lookupEnv "CC"
   ccPath <- findExecutable "cc"
   gccPath <- findExecutable "gcc"
   clangPath <- findExecutable "clang"
-  case ccPath <|> envCompiler <|> gccPath <|> clangPath of
+  case envCompiler <|> ccPath <|> gccPath <|> clangPath of
     Just path -> pure path
     Nothing   -> die "Could not find a C compiler. Use --cc COMPILER, set CC, or add gcc/clang to PATH."
 

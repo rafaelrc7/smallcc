@@ -61,6 +61,8 @@ library
 
   -- Modules exported by the library.
   exposed-modules:
+    Assembly.Error
+    Assembly.IR
     AssemblyEmitter
     AssemblyGenerator
     Error
@@ -72,9 +74,14 @@ library
     Language.C.Syntax
     Language.C.Type
     Lexer
+    Lexer.Error
+    Lexer.Token
     Parser
+    Parser.Error
+    Parser.Phase
     Pretty
     SemanticAnalyzer
+    SemanticAnalyzer.Error
     Tacky
 
   -- Modules included in this library but not exported.
@@ -82,21 +89,15 @@ library
     Assembly.ABI
     Assembly.Allocate
     Assembly.Emit
-    Assembly.Error
     Assembly.Fixup
     Assembly.Generate
     Assembly.Generator
-    Assembly.IR
     Assembly.Symbol
-    Lexer.Error
     Lexer.Scanner
-    Lexer.Token
     Parser.Core
     Parser.Declarator
-    Parser.Error
     Parser.Expression
     Parser.Grammar
-    Parser.Phase
     Parser.Specifier
     Semantic.ConstantEvaluation
     Semantic.ControlFlowResolution
@@ -106,7 +107,6 @@ library
     Semantic.SwitchResolution
     Semantic.Symbol
     Semantic.TypeChecking
-    SemanticAnalyzer.Error
     SemanticAnalyzer.Phase
     Tacky.IR
     Tacky.Lower
@@ -137,7 +137,10 @@ executable smallcc
   main-is:          Main.hs
 
   -- Modules included in this executable, other than Main.
-  other-modules:    Settings
+  other-modules:
+    , Settings
+    , Driver
+    , Driver.Error
 
   -- LANGUAGE extensions used by modules in this package.
   -- other-extensions:
@@ -147,6 +150,7 @@ executable smallcc
     , base                  ^>=4.18.2.1
     , directory             ^>=1.3.8.4
     , filepath              ^>=1.4.300.1
+    , mtl                   ^>=2.3.1
     , optparse-applicative  ^>=0.18.1.0
     , process               ^>=1.6.19.0
     , smallcc
