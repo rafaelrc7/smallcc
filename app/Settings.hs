@@ -10,7 +10,8 @@ import           Options.Applicative (Alternative (many, some, (<|>)), Parser,
                                       ParserInfo, argument, execParser, flag',
                                       fullDesc, header, help, helper, info,
                                       long, metavar, optional, progDesc, short,
-                                      str, strOption, switch, value, (<**>))
+                                      str, strOption, switch, (<**>))
+import           Tacky               (OptimizationOptions (..))
 
 data CompilerMode
   = LexerMode
@@ -30,7 +31,8 @@ data Mode
 
 data Settings = Settings
   { mode                  :: Mode,
-    outputFileName        :: String,
+    optimizations         :: OptimizationOptions,
+    outputFileName        :: Maybe FilePath,
     keepIntermediateFiles :: Bool,
     ccPath                :: Maybe FilePath,
     libs                  :: [String],
@@ -54,11 +56,24 @@ settingsParser :: Parser Settings
 settingsParser =
   Settings
     <$> modeParser
+    <*> optimizationParser
     <*> outputFileNameParser
     <*> keepIntermediateFilesParser
     <*> ccPathParser
     <*> libParser
     <*> inputFilesParser
+
+optimizationParser :: Parser OptimizationOptions
+optimizationParser = makeOptions
+  <$> switch (long "optimize" <> help "Enable all TACKY optimizations")
+  <*> switch (long "fold-constants" <> help "Fold constant TACKY operations")
+  <*> switch (long "eliminate-unreachable-code" <> help "Remove unreachable code and redundant jumps")
+  <*> switch (long "propagate-copies" <> help "Propagate reaching copies")
+  <*> switch (long "eliminate-dead-stores" <> help "Remove unused writes")
+  where
+    makeOptions allEnabled folding unreachable copies stores =
+      OptimizationOptions (allEnabled || folding) (allEnabled || unreachable)
+        (allEnabled || copies) (allEnabled || stores)
 
 modeParser :: Parser Mode
 modeParser =
@@ -73,14 +88,13 @@ modeParser =
     <|> linkerMode
     <|> pure LinkerMode
 
-outputFileNameParser :: Parser String
+outputFileNameParser :: Parser (Maybe FilePath)
 outputFileNameParser =
-  strOption
+  optional $ strOption
     ( long "output"
         <> short 'o'
         <> metavar "FILE"
-        <> value "a.out"
-        <> help "Name of final linked executable"
+        <> help "Name of final linked executable (default: source basename for one input, a.out for multiple inputs)"
     )
 
 keepIntermediateFilesParser :: Parser Bool

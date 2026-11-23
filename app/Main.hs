@@ -3,6 +3,7 @@ module Main where
 import           Control.Monad        (unless, when)
 import           Control.Monad.Except (runExceptT)
 import           Control.Monad.Reader (ReaderT (runReaderT))
+import           Data.Maybe           (fromMaybe)
 import           Driver               (DriverSettings (..), InputFile (..),
                                        InputFileKind (..), compile)
 import           Driver.Error         (DriverError (UnknownInputFileExtension))
@@ -13,7 +14,7 @@ import           Settings             (Settings)
 import           System.Directory     (findExecutable)
 import           System.Environment   (lookupEnv)
 import           System.Exit          (ExitCode (..), die, exitFailure)
-import           System.FilePath      (takeExtension)
+import           System.FilePath      (dropExtension, takeExtension)
 import           System.Process       (proc, readCreateProcessWithExitCode)
 
 classifyInputFiles :: [FilePath] -> ([InputFile], [FilePath])
@@ -40,12 +41,17 @@ main = do
 
   externalSuitePath <- findExternalSuite settings
 
+  let defaultOutputFile = case classifiedInputFiles of
+        [InputFile _ file] -> dropExtension file
+        _                  -> "a.out"
+
   let driverSettings = DriverSettings
         { driverExternalCompilerSuitePath = externalSuitePath
         , driverTargetStage = S.mode settings
         , driverKeepIntermediateFiles = S.keepIntermediateFiles settings
-        , driverOutputFile = S.outputFileName settings
+        , driverOutputFile = fromMaybe defaultOutputFile (S.outputFileName settings)
         , driverLibs = S.libs settings
+        , driverOptimizations = S.optimizations settings
         }
 
   result <- runReaderT

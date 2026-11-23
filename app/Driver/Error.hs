@@ -10,8 +10,9 @@ import           Error                  (Error (errorSpan))
 import           Lexer.Error            (LexerError)
 import           Parser.Error           (ParserError)
 import           Pretty                 (PrettyPrinter (pretty))
-import           Settings               (Mode)
 import           SemanticAnalyzer.Error (SemanticError)
+import           Settings               (Mode)
+import qualified Tacky
 
 data DriverError
   = UnknownInputFileExtension FilePath
@@ -22,6 +23,7 @@ data DriverError
   | ParserError ParserError
   | SemanticError SemanticError
   | AssemblyError AssemblyError
+  | OptimizationError Tacky.OptimizationError
 
 instance PrettyPrinter DriverError where
   pretty :: DriverError -> Text
@@ -33,11 +35,13 @@ instance PrettyPrinter DriverError where
   pretty (ParserError err)                = "Parser Error: " <> pretty err
   pretty (SemanticError err)              = "Semantic Error: " <> pretty err
   pretty (AssemblyError err)              = "Code generation Error: " <> pretty err
+  pretty (OptimizationError err)          = pretty err
 
 instance Error DriverError where
-  errorSpan (LexerError    err) = errorSpan err
-  errorSpan (ParserError   err) = errorSpan err
-  errorSpan (SemanticError err) = errorSpan err
-  errorSpan (AssemblyError err) = errorSpan err
-  errorSpan _                   = Nothing
+  errorSpan (LexerError    err)     = errorSpan err
+  errorSpan (ParserError   err)     = errorSpan err
+  errorSpan (SemanticError err)     = errorSpan err
+  errorSpan (AssemblyError err)     = errorSpan err
+  errorSpan (OptimizationError err) = errorSpan err
+  errorSpan _                       = Nothing
 

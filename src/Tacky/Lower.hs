@@ -213,10 +213,8 @@ lowerDeclaration declaration = case declaration of
   C.VarDecl (C.VarDeclaration _ name (Just (C.SingleInitializer initialiser)) _) -> do
     value <- lowerExpression initialiser
     emit (Copy value (Variable (NamedValue name)))
-  C.VarDecl (C.VarDeclaration annotation name (Just initialiser@(C.CompoundInitializer _)) _) -> do
-    base <- newTemporary (PointerType (getType annotation))
-    emit (GetAddress (Variable (NamedValue name)) base)
-    lowerCompoundInitializer base 0 (getType annotation) initialiser
+  C.VarDecl (C.VarDeclaration annotation name (Just initialiser@(C.CompoundInitializer _)) _) ->
+    lowerCompoundInitializer (NamedValue name) 0 (getType annotation) initialiser
 
 lowerStatement :: LowerablePhase p => C.Statement p -> Lower ()
 lowerStatement statement = case statement of
@@ -519,7 +517,7 @@ addressOfLocation typ (SubObject name offset) = do
   emit (AddPtr base (Constant (CC.integerConstant LongRank Signed offset)) 1 destination)
   pure destination
 
-lowerCompoundInitializer :: LowerablePhase p => Value -> Integer -> CType -> C.Initializer p -> Lower ()
+lowerCompoundInitializer :: LowerablePhase p => ValueName -> Integer -> CType -> C.Initializer p -> Lower ()
 lowerCompoundInitializer base offset typ initializer = gets lowerTypes >>= \types -> case (typ, initializer) of
   (AggregateType kind _, C.CompoundInitializer initializers) -> case lookupAggregate types typ of
     Just layout -> forM_ (zip (if kind == UnionKind then take 1 (aggregateMembers layout) else aggregateMembers layout) initializers) $ \(member, value) ->
@@ -532,10 +530,10 @@ lowerCompoundInitializer base offset typ initializer = gets lowerTypes >>= \type
       lowerZeroInitializer base (offset + index * pointeeSize types element) element
   (_, C.SingleInitializer expression) -> do
     value <- lowerExpression expression
-    storeAt base offset typ value
+    storeAt base offset value
   _ -> error "TACKY invariant violated: invalid compound initializer"
 
-lowerZeroInitializer :: Value -> Integer -> CType -> Lower ()
+lowerZeroInitializer :: ValueName -> Integer -> CType -> Lower ()
 lowerZeroInitializer base offset typ = gets lowerTypes >>= \types -> case typ of
   AggregateType kind _ -> case lookupAggregate types typ of
     Just layout -> forM_ (if kind == UnionKind then take 1 (aggregateMembers layout) else aggregateMembers layout) $ \member ->
@@ -545,16 +543,13 @@ lowerZeroInitializer base offset typ = gets lowerTypes >>= \types -> case typ of
     lowerZeroInitializer base (offset + index * pointeeSize types element) element
   PointerType _ -> do
     value <- convertValue typ (Constant (CC.integerConstant IntRank Signed 0))
-    storeAt base offset typ value
+    storeAt base offset value
   _ -> case CC.zeroConstant typ of
-    Just constant -> storeAt base offset typ (Constant constant)
+    Just constant -> storeAt base offset (Constant constant)
     Nothing -> error "TACKY invariant violated: zero initializer has no scalar value"
 
-storeAt :: Value -> Integer -> CType -> Value -> Lower ()
-storeAt base offset typ value = do
-  pointer <- newTemporary (PointerType typ)
-  emit (AddPtr base (Constant (CC.integerConstant IntRank Signed 1)) offset pointer)
-  emit (Store value pointer)
+storeAt :: ValueName -> Integer -> Value -> Lower ()
+storeAt base offset value = emit (CopyToOffset value base offset)
 
 lowerUnary :: LowerablePhase p => CType -> UnaryOperator -> C.Exp p -> Lower Value
 lowerUnary typ operator operand = do

@@ -48,6 +48,7 @@ data DriverSettings = DriverSettings
   , driverKeepIntermediateFiles     :: Bool
   , driverOutputFile                :: String
   , driverLibs                      :: [String]
+  , driverOptimizations             :: Tacky.OptimizationOptions
   }
 
 type DriverMonad = ExceptT DriverError (ReaderT DriverSettings IO)
@@ -174,7 +175,9 @@ generateTacky semanticResult = do
   let types = Semantic.semanticTypes semanticResult
   let symbols = Semantic.semanticSymbols semanticResult
   let ast = Semantic.semanticProgram semanticResult
-  pure $ Tacky.translateTacky types symbols ast
+  optimizations <- reader driverOptimizations
+  either (throwError . OptimizationError) pure $
+    Tacky.optimizeTacky optimizations (Tacky.translateTacky types symbols ast)
 
 generateAssembly :: Tacky.TackyResult -> DriverMonad Assembly.Program
 generateAssembly tackyResult = do

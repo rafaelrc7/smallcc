@@ -93,6 +93,8 @@ library
     Assembly.Generate
     Assembly.Generator
     Assembly.Symbol
+    Compiler.ControlFlow
+    Language.C.ConstantEvaluation
     Lexer.Scanner
     Parser.Core
     Parser.Declarator
@@ -110,6 +112,12 @@ library
     SemanticAnalyzer.Phase
     Tacky.IR
     Tacky.Lower
+    Tacky.Optimize
+    Tacky.Optimize.ConstantFolding
+    Tacky.Optimize.CopyPropagation
+    Tacky.Optimize.DeadStores
+    Tacky.Optimize.Effects
+    Tacky.Optimize.Unreachable
     Tacky.Symbol
 
   -- LANGUAGE extensions used by modules in this package.
@@ -138,9 +146,9 @@ executable smallcc
 
   -- Modules included in this executable, other than Main.
   other-modules:
-    , Settings
-    , Driver
-    , Driver.Error
+    Driver
+    Driver.Error
+    Settings
 
   -- LANGUAGE extensions used by modules in this package.
   -- other-extensions:

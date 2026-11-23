@@ -42,6 +42,7 @@ import           Assembly.Symbol            (FunEntry (..), ObjEntry (ObjEntry),
                                              objectTypeFromCType)
 import           Control.Monad.Except       (throwError)
 import           Control.Monad.State.Strict (gets, modify')
+import           Data.Int                   (Int32, Int64)
 import qualified Data.Map                   as Map
 import           Data.Text                  (Text)
 import qualified Data.Text                  as Text
@@ -252,6 +253,15 @@ generateStore source pointer = do
       pure [loadAddress, Mov (IntegerFormat Quadword) sourceOperand address]
 
 generatePointerOffset :: IntegerBinaryOperator -> Tacky.Value -> Tacky.Value -> Integer -> Tacky.Value -> AssemblyGenerator [Instruction]
+generatePointerOffset operation pointer (Tacky.Constant (CC.IntegerConstant index)) scale destination
+  | offset >= toInteger (minBound :: Int32), offset <= toInteger (maxBound :: Int32) = do
+      pointerOperand <- integerValueOperand pointer
+      destinationOperand <- integerValueOperand destination
+      pure [Mov (IntegerFormat Quadword) pointerOperand (Reg R10),
+            Lea (Displaced (Indirect R10) (fromInteger offset)) destinationOperand]
+  where
+    direction = case operation of Sub -> negate; _ -> id
+    offset = toInteger (fromInteger (direction (CC.constantInteger index * scale)) :: Int64)
 generatePointerOffset operation pointer index scale destination = do
   pointerOperand <- integerValueOperand pointer
   indexOperand <- integerValueOperand index
@@ -578,7 +588,7 @@ valueSignedness value = do
   case objectType of
     IntegerObject format -> pure (integerFormatSignedness format)
     FloatingObject {}    -> unsupported "signedness of floating object"
-    PointerObject        -> unsupported "signedness of pointer object"
+    PointerObject        -> pure Unsigned
 
 symbolObjectType :: Tacky.ValueName -> AssemblyGenerator ObjectType
 symbolObjectType name = do

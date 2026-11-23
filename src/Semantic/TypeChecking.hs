@@ -623,9 +623,9 @@ checkExpressionRaw expression = gets typeCheckerTypes >>= \table -> case express
         pure (operationType, rhs')
 
       shiftAssignment lhs rhs = do
-        void $ assertInteger lhs
-        rhs' <- assertInteger rhs
-        pure (getExpressionType lhs, rhs')
+        lhs' <- assertInteger lhs >>= promoteCharacter
+        rhs' <- assertInteger rhs >>= promoteCharacter
+        pure (getExpressionType lhs', rhs')
 
   Conditional annotation condition consequent alternative -> do
     condition' <- checkScalar condition
