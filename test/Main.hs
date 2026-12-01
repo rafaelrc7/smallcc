@@ -1,4 +1,8 @@
 module Main (main) where
 
+import qualified CompilerSpec
+import           Test.Tasty       (defaultMain)
+import           Test.Tasty.Hspec (testSpec)
+
 main :: IO ()
-main = putStrLn "Test suite not yet implemented."
+main = testSpec "Compiler" CompilerSpec.spec >>= defaultMain
