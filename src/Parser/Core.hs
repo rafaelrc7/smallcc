@@ -23,7 +23,7 @@ import           Control.Applicative        (Alternative (..))
 import           Control.Monad.Except       (Except, MonadError (..),
                                              handleError, runExcept)
 import           Control.Monad.State.Strict (MonadState (get, put), StateT,
-                                             evalStateT, gets, modify')
+                                             evalStateT, gets)
 import           Language.C.Name            (Identifier)
 import           Language.C.Source          (SourceSpan (..), pointSpan)
 import           Lexer.Token                (Token (..), TokenType, tokenSpan)
@@ -69,15 +69,17 @@ peekTokens :: Parser [Token]
 peekTokens = gets parserTokens
 
 consumeToken :: Parser Token
-consumeToken = peekToken >>= \case
-  Nothing -> throwError (unexpectedEOF "<token>")
-  Just token -> do
-    modify' $ \parserState -> parserState
-      { parserTokens = tail (parserTokens parserState),
-        parserCursor = parserCursor parserState + 1,
-        parserLastSpan = Just (tokenSpan token)
-      }
-    pure token
+consumeToken = do
+  parserState <- get
+  case parserTokens parserState of
+    [] -> throwError (unexpectedEOF "<token>")
+    token : remaining -> do
+      put parserState
+        { parserTokens = remaining,
+          parserCursor = parserCursor parserState + 1,
+          parserLastSpan = Just (tokenSpan token)
+        }
+      pure token
 
 parseIdentifier :: Parser Identifier
 parseIdentifier = peekToken >>= \case

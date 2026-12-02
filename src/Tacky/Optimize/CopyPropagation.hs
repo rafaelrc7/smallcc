@@ -1,7 +1,7 @@
 module Tacky.Optimize.CopyPropagation (propagateCopies) where
 
 import           Compiler.ControlFlow
-import           Data.List                      (foldl', mapAccumL)
+import           Data.List                      (mapAccumL)
 import qualified Data.Map.Strict                as Map
 import           Data.Set                       (Set)
 import qualified Data.Set                       as Set

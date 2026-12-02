@@ -32,7 +32,7 @@ data ArgumentLocation
 
 -- Roll back the entire register assignment if any part of an aggregate spills.
 planArguments :: Bool -> [ObjectType] -> ([ArgumentLocation], Int)
-planArguments hidden = go (if hidden then tail integerRegisters else integerRegisters) floatingRegisters 0
+planArguments hidden = go (if hidden then drop 1 integerRegisters else integerRegisters) floatingRegisters 0
   where
     integerRegisters = [DI, SI, DX, CX, R8, R9]
     floatingRegisters = [XMM0 .. XMM7]
